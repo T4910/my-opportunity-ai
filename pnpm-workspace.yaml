@@ -1,0 +1,8 @@
+allowBuilds:
+  esbuild: true
+  lightningcss: true
+  "@google/genai": true
+  protobufjs: true
+  "@openrouter/sdk": false
+packages:
+  - .
