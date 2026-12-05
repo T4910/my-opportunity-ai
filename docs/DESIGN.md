@@ -134,7 +134,9 @@ in v1 (Q15).
    from [petems/unsloppify](https://github.com/petems/unsloppify) and
    [hardikpandya/stop-slop](https://github.com/hardikpandya/stop-slop) (MIT).
 3. If anything is flagged, one rewrite call that names the flagged spans and keeps
-   the facts. At most 2 rounds.
+   the facts. At most 2 rounds. Whatever is still flagged is shown as a flag on
+   the draft. The uniform-sentence rule needs 6+ sentences and a length variation
+   under 20%, because short human emails often vary by only about 25%.
 4. No humanizer APIs (they inject errors) and no detector in the loop (high false
    positives for non-native writers).
 5. Gmail gets a **draft only**. The app never sends email.
@@ -143,6 +145,24 @@ in v1 (Q15).
 
 `/opportunities/:id` shows the score and reasons, cited facts, the **apply sheet**
 (each field with a copy button), the documents to attach and the Gmail draft link.
+
+"Prepare application" (web button, or ✍️ on a Telegram card) queues a `draft` run
+(`convex/applications.ts` → `applyWorker.ts` → `pipeline/apply.ts`). One route is
+picked per opportunity:
+
+| Apply method | Output |
+|---|---|
+| email (or unknown with an address) | Gmail draft: CV for the suggested track plus documents the opportunity asks for |
+| Google Form | questions parsed from `FB_PUBLIC_LOAD_DATA_`, answered, pre-fill link built; date/time and invalid choices stay on the sheet |
+| portal, or a form that can't be read | copy-ready apply sheet |
+
+Every route ends with **flags**: things to check before sending (missing profile
+values, leftover slop findings, attachments that failed, choices to pick by hand).
+The Telegram reply lists the flags and links to the page; it never contains the
+draft or answers, since those hold filled-in sensitive values.
+
+Sensitive values reach models only as `{{placeholders}}`. Writing samples and the
+compiled profile are also passed through `redactSensitive` before prompting.
 
 `/opportunities/:id?go=apply` redirects:
 
@@ -224,8 +244,9 @@ fixtures so tests never spend free-tier quota.
 6. Provider settings UI with usage and cooldowns.
 7. Discovery.
 
-Each slice is reviewed by Fable twice — functionality, then code quality — and is
-done only when the code-quality rating is at least 90%.
+Each slice is reviewed twice by GPT 6.1 Sol (Fable was the first choice but had no
+credits): functionality, then code quality. A slice is done only when the
+code-quality rating is at least 90%.
 
 ## 13. Environment variables (Convex)
 

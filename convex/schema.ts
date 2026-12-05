@@ -279,6 +279,9 @@ export default defineSchema({
     applySheet: v.array(applyField),
     prefilledFormUrl: v.union(v.string(), v.null()),
     gmailDraftId: v.union(v.string(), v.null()),
+    /** Things to check before sending or submitting; set when an application is prepared. */
+    applyFlags: v.optional(v.array(v.string())),
+    preparedAt: v.optional(v.number()),
     draft: v.union(
       v.object({
         to: v.string(),
@@ -320,7 +323,9 @@ export default defineSchema({
     error: v.union(v.string(), v.null()),
     startedAt: v.union(v.number(), v.null()),
     finishedAt: v.union(v.number(), v.null()),
-  }).index("by_status", ["status"]),
+  })
+    .index("by_status", ["status"])
+    .index("by_kind_status", ["kind", "status"]),
 
   telegramUpdates: defineTable({
     updateId: v.number(),

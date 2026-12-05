@@ -33,3 +33,11 @@ export class NotifyError extends Schema.TaggedError<NotifyError>()("NotifyError"
   message: Schema.String,
   cause: Schema.Defect(),
 }) {}
+
+export class OpportunityNotFound extends Schema.TaggedError<OpportunityNotFound>()("OpportunityNotFound", {
+  id: Schema.String,
+}) {
+  override get message(): string {
+    return "That opportunity no longer exists.";
+  }
+}

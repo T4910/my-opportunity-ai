@@ -123,8 +123,12 @@ export const handleUpdate = internalAction({
               return yield* notifier.answerCallback(inbound.callbackId, "Not available yet.");
             const id = yield* call(() => ctx.runQuery(internal.opportunities.resolveId, { id: action.opportunityId }));
             if (!id) return yield* notifier.answerCallback(inbound.callbackId, "That opportunity no longer exists.");
-            if (action.kind === "draft")
-              return yield* notifier.answerCallback(inbound.callbackId, "Drafting isn't available yet.");
+            if (action.kind === "draft") {
+              yield* call(() =>
+                ctx.runMutation(internal.applications.prepareFromTelegram, { id, chatId: inbound.chatId }),
+              );
+              return yield* notifier.answerCallback(inbound.callbackId, "Preparing…");
+            }
             const { title } = yield* call(() =>
               ctx.runMutation(internal.opportunities.setStatusInternal, {
                 id,

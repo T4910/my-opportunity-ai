@@ -193,3 +193,12 @@ export const googleCallback = httpAction(async (ctx, request) => {
   const fragment = new URLSearchParams({ token: sessionToken, returnTo });
   return Response.redirect(`${siteUrl()}/auth/callback#${fragment}`, 302);
 });
+
+/** The encrypted refresh token for Gmail drafts, if the account granted it. */
+export const gmailToken = internalQuery({
+  args: {},
+  handler: async (ctx) => {
+    const account = await ctx.db.query("googleAccount").first();
+    return account && account.scope.includes("gmail.compose") ? account.refreshTokenEnc : null;
+  },
+});

@@ -31,3 +31,5 @@ if (!body.ok) {
   process.exit(1);
 }
 console.warn("Webhook set. Send /start to your bot.");
+
+export {};

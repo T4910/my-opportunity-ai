@@ -56,14 +56,36 @@ describe("telegram webhook", () => {
   });
 });
 
-describe("owner auth", () => {
-  async function withSession(t: ReturnType<typeof convexTest>) {
-    const token = "a".repeat(43);
-    const tokenHash = await sha256Hex(token);
-    await t.run((ctx) => ctx.db.insert("sessions", { tokenHash, expiresAt: Date.now() + 60_000 }));
-    return token;
-  }
+async function withSession(t: ReturnType<typeof convexTest>) {
+  const token = "a".repeat(43);
+  const tokenHash = await sha256Hex(token);
+  await t.run((ctx) => ctx.db.insert("sessions", { tokenHash, expiresAt: Date.now() + 60_000 }));
+  return token;
+}
 
+const opportunityDraft = {
+  title: "T",
+  organization: "O",
+  kind: "job" as const,
+  summary: "",
+  location: "",
+  officialUrl: "https://WWW.o.org/job/",
+  deadline: null,
+  deadlineText: "",
+  deadlineVerified: false,
+  cycleYear: null,
+  funding: "",
+  facts: [],
+  requiredDocuments: [],
+  applyMethod: { type: "portal" as const, email: null, url: null },
+  assessment: null,
+  sources: ["https://o.org/a"],
+  dedupeKey: "t|o|?",
+  intake: { source: "web" as const, text: "", imageStorageId: null },
+  statusChangedAt: 1,
+};
+
+describe("owner auth", () => {
   it("rejects missing, wrong and expired sessions", async () => {
     const t = convexTest(schema, modules);
     await expect(t.query(api.opportunities.list, { sessionToken: "nope" })).rejects.toThrow(/UNAUTHORIZED/);
@@ -98,27 +120,7 @@ describe("owner auth", () => {
 describe("opportunities", () => {
   it("does not move a progressed opportunity back to assessed on re-research", async () => {
     const t = convexTest(schema, modules);
-    const draft = {
-      title: "T",
-      organization: "O",
-      kind: "job" as const,
-      summary: "",
-      location: "",
-      officialUrl: "https://WWW.o.org/job/",
-      deadline: null,
-      deadlineText: "",
-      deadlineVerified: false,
-      cycleYear: null,
-      funding: "",
-      facts: [],
-      requiredDocuments: [],
-      applyMethod: { type: "portal" as const, email: null, url: null },
-      assessment: null,
-      sources: ["https://o.org/a"],
-      dedupeKey: "t|o|?",
-      intake: { source: "web" as const, text: "", imageStorageId: null },
-      statusChangedAt: 1,
-    };
+    const draft = opportunityDraft;
     const id = await t.mutation(internal.opportunities.saveFromPipeline, { draft, existingId: null });
     expect(
       await t.query(internal.opportunities.findExisting, { officialUrl: "http://o.org/job", dedupeKey: "x" }),
@@ -131,5 +133,121 @@ describe("opportunities", () => {
     const row = await t.run((ctx) => ctx.db.get(id));
     expect(row?.status).toBe("applied");
     expect(row?.sources).toEqual(["https://o.org/a", "https://o.org/b"]);
+  });
+});
+
+describe("applications", () => {
+  const prepared = {
+    draft: null,
+    gmailDraftId: null,
+    prefilledFormUrl: "https://docs.google.com/forms/d/e/x/viewform?usp=pp_url",
+    applySheet: [],
+    flags: ["check the date"],
+  };
+
+  it("queues one preparation per opportunity at a time", async () => {
+    const t = convexTest(schema, modules);
+    const sessionToken = await withSession(t);
+    const id = await t.mutation(internal.opportunities.saveFromPipeline, { draft: opportunityDraft, existingId: null });
+    const first = await t.mutation(api.applications.prepare, { sessionToken, id });
+    const second = await t.mutation(internal.applications.prepareFromTelegram, { id, chatId: OWNER });
+    expect(second).toBe(first);
+    const runs = await t.run((ctx) => ctx.db.query("runs").collect());
+    expect(runs).toHaveLength(1);
+    expect(runs[0]).toMatchObject({ kind: "draft", status: "queued", opportunityIds: [id] });
+  });
+
+  it("moves early opportunities to preparing but leaves applied ones alone", async () => {
+    const t = convexTest(schema, modules);
+    const early = await t.mutation(internal.opportunities.saveFromPipeline, {
+      draft: opportunityDraft,
+      existingId: null,
+    });
+    const applied = await t.mutation(internal.opportunities.saveFromPipeline, {
+      draft: { ...opportunityDraft, officialUrl: null, dedupeKey: "other" },
+      existingId: null,
+    });
+    await t.mutation(internal.opportunities.setStatusInternal, { id: applied, status: "applied" });
+    await t.mutation(internal.applications.save, { id: early, ...prepared });
+    await t.mutation(internal.applications.save, { id: applied, ...prepared });
+    const [a, b] = await t.run(async (ctx) => [await ctx.db.get(early), await ctx.db.get(applied)]);
+    expect(a).toMatchObject({ status: "preparing", applyFlags: ["check the date"] });
+    expect(a?.prefilledFormUrl).toContain("pp_url");
+    expect(b?.status).toBe("applied");
+  });
+
+  it("gives the pipeline placeholder values but keeps them out of the profile text", async () => {
+    const t = convexTest(schema, modules);
+    const sessionToken = await withSession(t);
+    const profile = await t.query(api.vault.getProfile, { sessionToken });
+    await t.mutation(api.vault.saveProfile, {
+      sessionToken,
+      profile: { ...profile, fullName: "Tobi", phone: "+2348000000000" },
+    });
+    await t.mutation(api.vault.saveReferee, {
+      sessionToken,
+      id: null,
+      referee: {
+        name: "Ada",
+        title: "Prof.",
+        organization: "OAU",
+        relationship: "",
+        email: "ada@x.ng",
+        phone: "",
+        notes: "",
+      },
+    });
+    const id = await t.mutation(internal.opportunities.saveFromPipeline, { draft: opportunityDraft, existingId: null });
+    const context = await t.query(internal.applications.context, { id });
+    expect(context?.placeholders).toMatchObject({ phone: "+2348000000000", referee_1_email: "ada@x.ng" });
+    expect(context?.profile).not.toContain("+2348000000000");
+    expect(context?.profile).not.toContain("ada@x.ng");
+  });
+});
+
+describe("vault sources and samples", () => {
+  it("stores links once, in canonical form, and queues a read", async () => {
+    const t = convexTest(schema, modules);
+    const sessionToken = await withSession(t);
+    const a = await t.mutation(api.vault.addSource, { sessionToken, url: "https://www.blog.example/", kind: "blog" });
+    const b = await t.mutation(api.vault.addSource, { sessionToken, url: "https://blog.example", kind: "blog" });
+    expect(b).toBe(a);
+    await expect(t.mutation(api.vault.addSource, { sessionToken, url: "not a url", kind: "other" })).rejects.toThrow();
+    const sources = await t.query(api.vault.listSources, { sessionToken });
+    expect(sources).toHaveLength(1);
+    expect(sources[0]).toMatchObject({ url: "https://blog.example", status: "pending" });
+  });
+
+  it("saves a digest, a writing sample and voice notes", async () => {
+    const t = convexTest(schema, modules);
+    const sessionToken = await withSession(t);
+    const id = await t.mutation(api.vault.addSource, { sessionToken, url: "https://blog.example/post", kind: "blog" });
+    const digest = {
+      title: "Post",
+      summary: "Writes about shipping.",
+      styleTraits: ["short sentences"],
+      sample: "Text.",
+    };
+    await t.mutation(internal.vault.sourceIngested, { id, ...digest });
+    await t.mutation(internal.vault.sourceIngested, { id, ...digest });
+    expect(await t.query(api.vault.listSamples, { sessionToken })).toHaveLength(1);
+    expect((await t.query(api.vault.getProfile, { sessionToken })).styleTraits).toEqual(["short sentences"]);
+    await t.mutation(api.vault.removeSource, { sessionToken, id });
+    expect(await t.query(api.vault.listSamples, { sessionToken })).toHaveLength(0);
+  });
+
+  it("rejects short pasted samples and nameless referees", async () => {
+    const t = convexTest(schema, modules);
+    const sessionToken = await withSession(t);
+    await expect(t.mutation(api.vault.addSample, { sessionToken, title: "", text: "too short" })).rejects.toThrow(
+      /40 words/,
+    );
+    await expect(
+      t.mutation(api.vault.saveReferee, {
+        sessionToken,
+        id: null,
+        referee: { name: " ", title: "", organization: "", relationship: "", email: "", phone: "", notes: "" },
+      }),
+    ).rejects.toThrow(/name/);
   });
 });

@@ -150,7 +150,7 @@ export function deadlineLabel(
 
 /** `siteUrl` may be empty when SITE_URL is unset; the link button is then left out. */
 export function opportunityButtons(id: string, siteUrl: string): Array<Array<InlineButton>> {
-  const first: Array<InlineButton> = [{ text: "✉️ Draft email", callback_data: `draft:${id}` }];
+  const first: Array<InlineButton> = [{ text: "✍️ Prepare application", callback_data: `draft:${id}` }];
   if (siteUrl) first.push({ text: "📋 Apply page", url: `${siteUrl}/opportunities/${id}` });
   return [
     first,
@@ -203,6 +203,46 @@ export function formatCard(card: OpportunityCard, now: number): string {
       "\n",
     ) + referral
   );
+}
+
+export const PREPARE_STARTED = "✍️ Preparing your application…";
+
+const ROUTE_LINE = {
+  email: "Email drafted",
+  form: "Google Form pre-filled",
+  sheet: "Apply sheet ready",
+} as const;
+
+/**
+ * The reply after an application is prepared. It never includes the draft or
+ * answers themselves, since those may hold sensitive values; it links to the
+ * web page instead.
+ */
+export function formatPrepared(
+  summary: { title: string; route: keyof typeof ROUTE_LINE; gmailDraftId: string | null; flags: ReadonlyArray<string> },
+  id: string,
+  siteUrl: string,
+): OutgoingMessage {
+  const where =
+    summary.route === "email"
+      ? summary.gmailDraftId
+        ? " (in your Gmail drafts; not sent)"
+        : " (saved on the apply page; Gmail draft failed)"
+      : "";
+  const checks = summary.flags.slice(0, 6).map((f) => `• ${escapeHtml(truncate(f, 160))}`);
+  const more = summary.flags.length > 6 ? [`…and ${summary.flags.length - 6} more`] : [];
+  const text = [
+    `✅ <b>${escapeHtml(summary.title)}</b>: ${ROUTE_LINE[summary.route]}${where}.`,
+    ...(checks.length ? ["Check before sending:", ...checks, ...more] : []),
+  ].join("\n");
+  const buttons: Array<Array<InlineButton>> = [];
+  if (siteUrl) {
+    const row: Array<InlineButton> = [{ text: "📋 Review", url: `${siteUrl}/opportunities/${id}` }];
+    if (summary.route !== "email") row.push({ text: "🚀 Apply", url: `${siteUrl}/opportunities/${id}?go=apply` });
+    if (summary.gmailDraftId) row.push({ text: "📧 Gmail drafts", url: "https://mail.google.com/mail/#drafts" });
+    buttons.push(row);
+  }
+  return { text, buttons };
 }
 
 export const HELP_TEXT = [

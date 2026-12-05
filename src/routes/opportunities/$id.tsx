@@ -5,6 +5,7 @@ import { api } from "../../../convex/_generated/api";
 import { applyTarget } from "#/lib/apply";
 import { errorMessage, useOwnerMutation, useOwnerQuery } from "#/lib/convex";
 import { Button } from "#/components/ui/button";
+import { ApplicationPanel } from "#/components/ApplicationPanel";
 import { Deadline, Empty, Loading, Score, Section, StatusTag } from "#/components/ui-bits";
 
 type Opportunity = Doc<"opportunities">;
@@ -16,24 +17,6 @@ const STATUSES: ReadonlyArray<Opportunity["status"]> = [
   "outcome",
   "skipped",
 ];
-
-function CopyButton({ value }: { value: string }) {
-  const [copied, setCopied] = useState(false);
-  return (
-    <button
-      type="button"
-      className="meta shrink-0 hover:text-foreground"
-      onClick={() =>
-        void navigator.clipboard.writeText(value).then(() => {
-          setCopied(true);
-          setTimeout(() => setCopied(false), 1200);
-        })
-      }
-    >
-      {copied ? "copied" : "copy"}
-    </button>
-  );
-}
 
 function StatusControl({ opportunity }: { opportunity: Opportunity }) {
   const setStatus = useOwnerMutation(api.opportunities.setStatus);
@@ -161,21 +144,7 @@ function OpportunityPage() {
         </Section>
       )}
 
-      {o.applySheet.length > 0 && (
-        <Section title="Apply sheet">
-          <dl className="divide-y">
-            {o.applySheet.map((f) => (
-              <div key={f.field} className="flex items-start justify-between gap-4 py-2">
-                <div className="min-w-0">
-                  <dt className="label-caps">{f.field}</dt>
-                  <dd className="whitespace-pre-wrap text-sm">{f.answer}</dd>
-                </div>
-                <CopyButton value={f.answer} />
-              </div>
-            ))}
-          </dl>
-        </Section>
-      )}
+      <ApplicationPanel opportunity={o} />
 
       <Section title="Facts">
         {o.facts.length === 0 ? (

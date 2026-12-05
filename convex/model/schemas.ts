@@ -101,3 +101,37 @@ export type AssessmentOutput = typeof AssessmentOutput.Type;
 export const SearchQueries = Schema.Struct({
   queries: Schema.Array(Schema.String).annotate({ description: "Up to 3 web search queries, most useful first" }),
 });
+
+// ---- apply ----------------------------------------------------------------
+
+export const EmailDraft = Schema.Struct({
+  subject: Schema.String.annotate({ description: "Short, specific subject line" }),
+  body: Schema.String.annotate({ description: "Plain-text email body with placeholders for sensitive values" }),
+});
+
+export const FormAnswers = Schema.Struct({
+  answers: Schema.Array(
+    Schema.Struct({
+      entryId: Schema.String,
+      value: Schema.String.annotate({
+        description: "The answer. For choice questions, one of the options exactly. Empty if unknown.",
+      }),
+    }),
+  ),
+});
+
+export const ApplySheetOutput = Schema.Struct({
+  fields: Schema.Array(
+    Schema.Struct({
+      field: Schema.String.annotate({ description: "The form field or question as the portal is likely to ask it" }),
+      answer: Schema.String,
+    }),
+  ),
+});
+
+export const SourceDigest = Schema.Struct({
+  summary: Schema.String.annotate({ description: "What this page says about the applicant, under 120 words" }),
+  styleTraits: Schema.Array(Schema.String).annotate({
+    description: "For the applicant's own writing only: up to 6 short notes on their voice. Empty otherwise.",
+  }),
+});

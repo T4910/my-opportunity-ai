@@ -1,7 +1,10 @@
 import { ConvexError, v } from "convex/values";
-import { internalQuery, type QueryCtx } from "./_generated/server";
+import { internalMutation, internalQuery, type QueryCtx } from "./_generated/server";
+import { internal } from "./_generated/api";
 import { ownerMutation, ownerQuery } from "./lib/owner";
 import { compileProfile, cvTracks, emptyProfile, type Profile } from "./model/profile";
+import { canonicalUrl } from "./model/text";
+import { mergeTraits } from "./pipeline/sources";
 import { documentKind, profileFields } from "./schema";
 
 export async function loadProfile(ctx: Pick<QueryCtx, "db">): Promise<Profile> {
@@ -125,5 +128,173 @@ export const listDocuments = ownerQuery({
         url: await ctx.storage.getUrl(d.storageId),
       })),
     );
+  },
+});
+
+// ---- referees ------------------------------------------------------------
+
+const refereeFields = {
+  name: v.string(),
+  title: v.string(),
+  organization: v.string(),
+  relationship: v.string(),
+  email: v.string(),
+  phone: v.string(),
+  notes: v.string(),
+};
+
+export const listReferees = ownerQuery({
+  args: {},
+  handler: async (ctx) => ctx.db.query("referees").collect(),
+});
+
+export const saveReferee = ownerMutation({
+  args: { id: v.union(v.id("referees"), v.null()), referee: v.object(refereeFields) },
+  handler: async (ctx, { id, referee }) => {
+    if (!referee.name.trim()) throw new ConvexError({ code: "INVALID" as const, message: "A referee needs a name" });
+    const clean = Object.fromEntries(Object.entries(referee).map(([k, val]) => [k, val.trim()])) as typeof referee;
+    if (id) {
+      await ctx.db.patch(id, clean);
+      return id;
+    }
+    return await ctx.db.insert("referees", clean);
+  },
+});
+
+export const removeReferee = ownerMutation({
+  args: { id: v.id("referees") },
+  handler: async (ctx, { id }) => {
+    if (await ctx.db.get(id)) await ctx.db.delete(id);
+  },
+});
+
+// ---- linked sources --------------------------------------------------------
+
+const sourceKind = v.union(
+  v.literal("portfolio"),
+  v.literal("blog"),
+  v.literal("github"),
+  v.literal("linkedin"),
+  v.literal("scholar"),
+  v.literal("other"),
+);
+
+export const listSources = ownerQuery({
+  args: {},
+  handler: async (ctx) => ctx.db.query("linkedSources").collect(),
+});
+
+/** Adds (or re-reads) a page and schedules ingestion. */
+export const addSource = ownerMutation({
+  args: { url: v.string(), kind: sourceKind },
+  handler: async (ctx, { url, kind }) => {
+    const canonical = canonicalUrl(url.trim());
+    if (!canonical) throw new ConvexError({ code: "INVALID" as const, message: "Enter a full https:// link" });
+    const existing = await ctx.db
+      .query("linkedSources")
+      .withIndex("by_url", (q) => q.eq("url", canonical))
+      .first();
+    const id =
+      existing?._id ??
+      (await ctx.db.insert("linkedSources", {
+        url: canonical,
+        kind,
+        status: "pending",
+        summary: null,
+        error: null,
+        lastFetchedAt: null,
+      }));
+    if (existing) await ctx.db.patch(id, { kind, status: "pending", error: null });
+    await ctx.scheduler.runAfter(0, internal.sourceWorker.ingest, { sourceId: id });
+    return id;
+  },
+});
+
+export const removeSource = ownerMutation({
+  args: { id: v.id("linkedSources") },
+  handler: async (ctx, { id }) => {
+    for (const sample of await ctx.db
+      .query("writingSamples")
+      .withIndex("by_source", (q) => q.eq("sourceId", id))
+      .collect()) {
+      await ctx.db.delete(sample._id);
+    }
+    if (await ctx.db.get(id)) await ctx.db.delete(id);
+  },
+});
+
+export const getSource = internalQuery({
+  args: { id: v.id("linkedSources") },
+  handler: async (ctx, { id }) => {
+    const source = await ctx.db.get(id);
+    return source ? { url: source.url, kind: source.kind } : null;
+  },
+});
+
+export const sourceIngested = internalMutation({
+  args: {
+    id: v.id("linkedSources"),
+    title: v.string(),
+    summary: v.string(),
+    styleTraits: v.array(v.string()),
+    sample: v.union(v.string(), v.null()),
+  },
+  handler: async (ctx, { id, title, summary, styleTraits, sample }) => {
+    const source = await ctx.db.get(id);
+    if (!source) return;
+    await ctx.db.patch(id, { status: "ok", summary, error: null, lastFetchedAt: Date.now() });
+    if (sample) {
+      const old = await ctx.db
+        .query("writingSamples")
+        .withIndex("by_source", (q) => q.eq("sourceId", id))
+        .collect();
+      for (const s of old) await ctx.db.delete(s._id);
+      await ctx.db.insert("writingSamples", { sourceId: id, title, url: source.url, text: sample });
+    }
+    if (styleTraits.length) {
+      const profile = await ctx.db.query("profile").first();
+      if (profile) await ctx.db.patch(profile._id, { styleTraits: mergeTraits(profile.styleTraits, styleTraits) });
+      else await ctx.db.insert("profile", { ...emptyProfile(), styleTraits: mergeTraits([], styleTraits) });
+    }
+  },
+});
+
+export const sourceFailed = internalMutation({
+  args: { id: v.id("linkedSources"), error: v.string() },
+  handler: async (ctx, { id, error }) => {
+    if (await ctx.db.get(id)) await ctx.db.patch(id, { status: "failed", error, lastFetchedAt: Date.now() });
+  },
+});
+
+// ---- writing samples -------------------------------------------------------
+
+const MAX_SAMPLE_CHARS = 6_000;
+
+export const listSamples = ownerQuery({
+  args: {},
+  handler: async (ctx) => ctx.db.query("writingSamples").order("desc").collect(),
+});
+
+/** A sample pasted by hand (an old cover letter, an essay). */
+export const addSample = ownerMutation({
+  args: { title: v.string(), text: v.string() },
+  handler: async (ctx, { title, text }) => {
+    const body = text.trim();
+    if (body.split(/\s+/).length < 40) {
+      throw new ConvexError({ code: "INVALID" as const, message: "Paste at least 40 words of your own writing" });
+    }
+    return await ctx.db.insert("writingSamples", {
+      sourceId: null,
+      title: title.trim() || "Pasted sample",
+      url: null,
+      text: body.slice(0, MAX_SAMPLE_CHARS),
+    });
+  },
+});
+
+export const removeSample = ownerMutation({
+  args: { id: v.id("writingSamples") },
+  handler: async (ctx, { id }) => {
+    if (await ctx.db.get(id)) await ctx.db.delete(id);
   },
 });

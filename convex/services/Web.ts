@@ -27,6 +27,8 @@ export class Web extends Context.Service<
   {
     search(query: string, limit?: number): Effect.Effect<ReadonlyArray<SearchResult>, ChainExhausted | StoreError>;
     fetchPage(url: string): Effect.Effect<Page, ChainExhausted | StoreError>;
+    /** Raw HTML with redirects followed, uncached (for Google Forms). */
+    fetchHtml(url: string): Effect.Effect<{ url: string; html: string }, ProviderCallError>;
   }
 >()("opportunitist/services/Web") {
   static readonly layer = Layer.effect(
@@ -219,15 +221,30 @@ export class Web extends Context.Service<
         return trimmed;
       });
 
+      const fetchHtml = (url: string) =>
+        http("fetch:html", url, { headers: { "user-agent": "Mozilla/5.0 (compatible; OpportunitistBot/1.0)" } }).pipe(
+          Effect.flatMap((response) =>
+            Effect.tryPromise({
+              try: async () => ({ url: response.url || url, html: await response.text() }),
+              catch: (cause) => new ProviderCallError({ key: "fetch:html", message: "unreadable body", cause }),
+            }),
+          ),
+        );
+
       return Web.of({
         search: (query, limit) => search(query, limit).pipe(Effect.provideService(Store, store)),
         fetchPage: (url) => fetchPage(url).pipe(Effect.provideService(Store, store)),
+        fetchHtml,
       });
     }),
   );
 
   /** Fixture-backed implementation for tests. */
-  static fixtures(input: { search?: Record<string, ReadonlyArray<SearchResult>>; pages?: Record<string, Page> }) {
+  static fixtures(input: {
+    search?: Record<string, ReadonlyArray<SearchResult>>;
+    pages?: Record<string, Page>;
+    html?: Record<string, string>;
+  }) {
     const log = { searches: [] as Array<string>, fetches: [] as Array<string> };
     const layer = Layer.succeed(
       Web,
@@ -249,6 +266,12 @@ export class Web extends Context.Service<
             }
             return page;
           }),
+        fetchHtml: (url) => {
+          const html = input.html?.[url];
+          return html === undefined
+            ? Effect.fail(new ProviderCallError({ key: "fixture", message: `no html for ${url}`, cause: null }))
+            : Effect.succeed({ url, html });
+        },
       }),
     );
     return { layer, log };

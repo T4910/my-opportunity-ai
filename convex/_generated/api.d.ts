@@ -8,12 +8,18 @@
  * @module
  */
 
+import type * as applications from "../applications.js";
+import type * as applyWorker from "../applyWorker.js";
 import type * as auth from "../auth.js";
 import type * as http from "../http.js";
 import type * as intakeWorker from "../intakeWorker.js";
 import type * as lib_crypto from "../lib/crypto.js";
 import type * as lib_env from "../lib/env.js";
 import type * as lib_owner from "../lib/owner.js";
+import type * as model_apply from "../model/apply.js";
+import type * as model_googleForms from "../model/googleForms.js";
+import type * as model_mime from "../model/mime.js";
+import type * as model_placeholders from "../model/placeholders.js";
 import type * as model_profile from "../model/profile.js";
 import type * as model_prompts from "../model/prompts.js";
 import type * as model_providers from "../model/providers.js";
@@ -21,12 +27,16 @@ import type * as model_research from "../model/research.js";
 import type * as model_schemas from "../model/schemas.js";
 import type * as model_telegram from "../model/telegram.js";
 import type * as model_text from "../model/text.js";
+import type * as model_unslop from "../model/unslop.js";
 import type * as opportunities from "../opportunities.js";
 import type * as pageCache from "../pageCache.js";
+import type * as pipeline_apply from "../pipeline/apply.js";
 import type * as pipeline_intake from "../pipeline/intake.js";
 import type * as pipeline_intakeRun from "../pipeline/intakeRun.js";
+import type * as pipeline_sources from "../pipeline/sources.js";
 import type * as providers from "../providers.js";
 import type * as runs from "../runs.js";
+import type * as services_Gmail from "../services/Gmail.js";
 import type * as services_Llm from "../services/Llm.js";
 import type * as services_Notifier from "../services/Notifier.js";
 import type * as services_Store from "../services/Store.js";
@@ -34,6 +44,7 @@ import type * as services_Web from "../services/Web.js";
 import type * as services_chain from "../services/chain.js";
 import type * as services_errors from "../services/errors.js";
 import type * as services_runtime from "../services/runtime.js";
+import type * as sourceWorker from "../sourceWorker.js";
 import type * as telegram from "../telegram.js";
 import type * as telegramWorker from "../telegramWorker.js";
 import type * as vault from "../vault.js";
@@ -45,12 +56,18 @@ import type {
 } from "convex/server";
 
 declare const fullApi: ApiFromModules<{
+  applications: typeof applications;
+  applyWorker: typeof applyWorker;
   auth: typeof auth;
   http: typeof http;
   intakeWorker: typeof intakeWorker;
   "lib/crypto": typeof lib_crypto;
   "lib/env": typeof lib_env;
   "lib/owner": typeof lib_owner;
+  "model/apply": typeof model_apply;
+  "model/googleForms": typeof model_googleForms;
+  "model/mime": typeof model_mime;
+  "model/placeholders": typeof model_placeholders;
   "model/profile": typeof model_profile;
   "model/prompts": typeof model_prompts;
   "model/providers": typeof model_providers;
@@ -58,12 +75,16 @@ declare const fullApi: ApiFromModules<{
   "model/schemas": typeof model_schemas;
   "model/telegram": typeof model_telegram;
   "model/text": typeof model_text;
+  "model/unslop": typeof model_unslop;
   opportunities: typeof opportunities;
   pageCache: typeof pageCache;
+  "pipeline/apply": typeof pipeline_apply;
   "pipeline/intake": typeof pipeline_intake;
   "pipeline/intakeRun": typeof pipeline_intakeRun;
+  "pipeline/sources": typeof pipeline_sources;
   providers: typeof providers;
   runs: typeof runs;
+  "services/Gmail": typeof services_Gmail;
   "services/Llm": typeof services_Llm;
   "services/Notifier": typeof services_Notifier;
   "services/Store": typeof services_Store;
@@ -71,6 +92,7 @@ declare const fullApi: ApiFromModules<{
   "services/chain": typeof services_chain;
   "services/errors": typeof services_errors;
   "services/runtime": typeof services_runtime;
+  sourceWorker: typeof sourceWorker;
   telegram: typeof telegram;
   telegramWorker: typeof telegramWorker;
   vault: typeof vault;
