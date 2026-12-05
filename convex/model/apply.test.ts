@@ -202,6 +202,12 @@ describe("attachments", () => {
     ]);
   });
 
+  it("needs every part joined by 'and', even when one part is a choice", () => {
+    const requirement = ["CV and either a transcript or a degree certificate"];
+    expect(chooseAttachments([docs[0]!], requirement, docs[0]!).missing).toEqual(["transcript or degree certificate"]);
+    expect(chooseAttachments(docs, requirement, docs[0]!).missing).toEqual([]);
+  });
+
   it("flags test certificates and uploads no vault kind covers", () => {
     const result = chooseAttachments(
       [],

@@ -195,7 +195,8 @@ answer, since it may hold a filled-in value. An answer that isn't one of a
 question's choices stays on the sheet but is left out of the pre-fill link.
 Documents the opportunity requires but the vault lacks are flagged on every route,
 the CV included. "Transcript and degree certificate" needs both; "transcript or
-degree certificate" is met by either. Upload requirements no vault kind covers
+degree certificate" is met by either; "CV and either a transcript or a degree
+certificate" needs the CV plus one of the two. Upload requirements no vault kind covers
 (a passport scan) are flagged to check by hand. A failed auto-compaction after a
 chat reply is logged and never touches the saved reply.
 
@@ -215,8 +216,9 @@ Two services redact everything that leaves the app, so no pipeline can forget
 match however they are written (up to three separators of any kind between
 digits, `+234…`, `+234 (0)…` or `0…`). Any other phone-like run of 10+ digits
 becomes "[phone number removed]", except dates, times, year ranges, decimals and
-amounts with thousands separators, which are set aside first, but only as whole
-expressions: a date-shaped piece of a longer number (`06.12.34.56.78`) is not.
+amounts with thousands separators. A phone-like run is left alone only when
+every whole word it touches is one of those; a date-shaped piece of a longer
+number (`06.12.34.56.78`, `080 12.34.5678`) gets the run masked.
 
 ### Stuck work
 

@@ -35,11 +35,14 @@ describe("redactSensitive", () => {
       "GPA 4.50 (2022-2026)",
       "Stipend ₦1,500,000,000 per year",
       "Interview 01/03/2027 at 09:30, cohort 2026/27",
+      "Study period 2022 - 2026, GPA 4.50",
     ]) {
       expect(redactSensitive(safe, VALUES)).toBe(safe);
     }
     // Date-shaped pieces of a longer number are not set aside.
-    expect(redactSensitive("call 06.12.34.56.78 today", {})).toBe(`call ${REDACTED_PHONE} today`);
+    for (const phone of ["06.12.34.56.78", "080 12.34.5678", "0803-12.34.5678", "01/03/2027 1234"]) {
+      expect(redactSensitive(`call ${phone} today`, {})).toBe(`call ${REDACTED_PHONE} today`);
+    }
     expect(redactSensitive("Deadline 2027-03-01; call 0703 555 1234 5", VALUES)).toBe(
       `Deadline 2027-03-01; call ${REDACTED_PHONE}`,
     );

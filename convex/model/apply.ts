@@ -37,11 +37,14 @@ const UPLOAD = /\b(?:copy|scan|proof|passport|id\b|identity|birth|letter|documen
 /** Things written for the application, not uploaded from the vault. */
 const WRITTEN = /statement|essay|motivation|cover letter|proposal|personal|form\b/i;
 const ALTERNATIVES = /\bor\b|\beither\b|\//i;
+/** Splits "CV and either a transcript or a degree certificate" into what is needed together. */
+const CONJUNCTION = /\band\b|\bplus\b|[,;&+]/i;
 
 /**
  * The chosen CV plus documents for what each requirement names.
  * "Transcript and degree certificate" needs both; "transcript or degree
- * certificate" is met by either. `missing` lists what the vault lacks or the
+ * certificate" is met by either; "CV and either a transcript or a degree
+ * certificate" needs the CV plus one of the other two. `missing` lists what the vault lacks or the
  * attachment cap cut. `unmatched` lists upload requirements no vault kind
  * covers (e.g. a passport scan) for the user to check by hand. Written items
  * (statements, essays) are drafted, not uploaded, so they are not listed.
@@ -62,26 +65,30 @@ export function chooseAttachments(
     else missing.push(`${label} (over the ${MAX_ATTACHMENTS}-file limit)`);
   };
   for (const requirement of requiredDocuments) {
-    const matched = REQUIREMENT_KINDS.filter(([pattern]) => pattern.test(requirement));
-    if (matched.length === 0) {
+    const clauses = requirement.split(CONJUNCTION).filter((c) => c.trim());
+    const matchedAny = clauses.some((clause) => REQUIREMENT_KINDS.some(([pattern]) => pattern.test(clause)));
+    if (!matchedAny) {
       if (UPLOAD.test(requirement) && !WRITTEN.test(requirement)) unmatched.push(requirement.trim());
       continue;
     }
-    if (matched.length > 1 && ALTERNATIVES.test(requirement)) {
-      const label = matched.map(([, , l]) => l).join(" or ");
-      if (seen.has(label)) continue;
-      seen.add(label);
-      const hit = matched.map(([, kind, l]) => ({ doc: find(kind), l })).find((m) => m.doc !== null);
-      if (hit?.doc) attach(hit.doc, hit.l);
-      else missing.push(label);
-      continue;
-    }
-    for (const [, kind, label] of matched) {
-      if (seen.has(kind)) continue;
-      seen.add(kind);
-      const doc = find(kind);
-      if (doc) attach(doc, label);
-      else missing.push(label);
+    for (const clause of clauses) {
+      const matched = REQUIREMENT_KINDS.filter(([pattern]) => pattern.test(clause));
+      if (matched.length > 1 && ALTERNATIVES.test(clause)) {
+        const label = matched.map(([, , l]) => l).join(" or ");
+        if (seen.has(label)) continue;
+        seen.add(label);
+        const hit = matched.map(([, kind, l]) => ({ doc: find(kind), l })).find((m) => m.doc !== null);
+        if (hit?.doc) attach(hit.doc, hit.l);
+        else missing.push(label);
+        continue;
+      }
+      for (const [, kind, label] of matched) {
+        if (seen.has(kind)) continue;
+        seen.add(kind);
+        const doc = find(kind);
+        if (doc) attach(doc, label);
+        else missing.push(label);
+      }
     }
   }
   return { chosen, missing, unmatched };

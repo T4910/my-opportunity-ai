@@ -88,47 +88,52 @@ function valuePattern(name: string, value: string): RegExp | null {
 }
 
 /**
- * Numbers that look like phone numbers once their separators are ignored but
- * are not: dates, times, year ranges, decimals and amounts with thousands
- * separators. They are set aside before the unknown-phone check.
+ * Whole numeric expressions that look like phone numbers once their
+ * separators are ignored but are not: dates, times, year ranges, decimals and
+ * amounts with thousands separators.
  */
-const NOT_PHONES = new RegExp(
-  [
+const NOT_A_PHONE = new RegExp(
+  `^(?:${[
     String.raw`\d{4}[-/.]\d{1,2}[-/.]\d{1,2}`, // 2027-03-01
     String.raw`\d{1,2}[-/.]\d{1,2}[-/.]\d{2,4}`, // 01/03/2027
     String.raw`\d{1,2}:\d{2}(?::\d{2})?`, // 23:59
-    String.raw`(?:19|20)\d{2}\s*[-–—/]\s*(?:19|20)?\d{2}`, // 2022-2026, 2026/27
+    String.raw`(?:19|20)\d{2}[-–—/](?:19|20)?\d{2}`, // 2022-2026, 2026/27
     String.raw`\d{1,3}\.\d{1,2}`, // 4.50
     String.raw`\d{1,3}(?:,\d{3})+(?:\.\d+)?`, // 1,500,000
-  ]
-    // Only whole expressions: one that runs on into more digits through
-    // punctuation ("06.12.34.56.78") is part of something longer, maybe a phone.
-    .map((p) => String.raw`(?<![\d,.:/-]|\d[-./]\s?)(?:${p})(?![\d,.:/-]?\d|[-./]\s?\d)`)
-    .join("|"),
-  "g",
+  ].join("|")})$`,
 );
 
 /** Phone-like runs of 10+ digits not already known, e.g. a number typed into the chat. */
 const UNKNOWN_PHONE = /(?<![\w/=.-])\+?\d(?:[\s\-()./]*\d){9,14}(?![\w/-])/g;
 export const REDACTED_PHONE = "[phone number removed]";
 
-const MARK = "\uE000";
-const SLOT_BASE = 0xe100;
-const MAX_SLOTS = 0xf8ff - SLOT_BASE;
-const HELD = /\uE000([\uE100-\uF8FF])/g;
+/**
+ * The whole words a phone-like run touches, widened to word boundaries so a
+ * time cut off at its colon ("23" of "23:59") is judged whole. Spaced ranges
+ * ("2022 - 2026") are closed up first.
+ */
+function touchedWords(text: string, start: number, end: number): Array<string> {
+  while (start > 0 && !/\s/.test(text[start - 1]!)) start--;
+  while (end < text.length && !/\s/.test(text[end]!)) end++;
+  return text
+    .slice(start, end)
+    .replace(/(\d)\s*([-–—/])\s*(\d)/g, "$1$2$3")
+    .split(/\s+/)
+    .map((word) => word.replace(/^\D+|\D+$/g, ""))
+    .filter((word) => /\d/.test(word));
+}
 
-/** Masks unknown phone numbers, leaving dates, times, ranges and amounts as they are. */
+/**
+ * Masks unknown phone numbers. A run is left alone only when every word it
+ * touches is a whole date, time, range, decimal or amount; any other digits in
+ * it ("06.12.34.56.78", "080 12.34.5678") get it masked.
+ */
 function maskUnknownPhones(text: string): string {
-  const kept: Array<string> = [];
-  // A private-use marker plus one private-use slot character holds each
-  // set-aside number; neither contains a digit.
-  const held = text.replace(NOT_PHONES, (match) =>
-    kept.length < MAX_SLOTS ? `${MARK}${String.fromCharCode(SLOT_BASE + kept.push(match) - 1)}` : match,
-  );
-  const masked = held.replace(UNKNOWN_PHONE, (match) =>
-    match.replace(/\D/g, "").length >= 10 ? REDACTED_PHONE : match,
-  );
-  return masked.replace(HELD, (_, slot: string) => kept[slot.charCodeAt(0) - SLOT_BASE] ?? "");
+  return text.replace(UNKNOWN_PHONE, (match, offset: number) => {
+    if (match.replace(/\D/g, "").length < 10) return match;
+    const words = touchedWords(text, offset, offset + match.length);
+    return words.every((word) => NOT_A_PHONE.test(word)) ? match : REDACTED_PHONE;
+  });
 }
 
 /**
