@@ -68,7 +68,7 @@ export function AppShell({ children }: { children: ReactNode }) {
   const pathname = useRouterState({ select: (s) => s.location.pathname });
   const [hydrated, setHydrated] = useState(false);
   useEffect(() => setHydrated(true), []);
-  const isAuthRoute = pathname.startsWith("/auth/");
+  const isAuthRoute = pathname.startsWith("/auth/") || pathname.startsWith("/design/");
 
   return (
     <div className="mx-auto flex min-h-screen max-w-5xl flex-col px-4">

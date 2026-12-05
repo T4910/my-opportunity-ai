@@ -13,6 +13,7 @@ import { Route as IndexRouteImport } from './routes/index'
 import { Route as ChatRouteImport } from './routes/chat'
 import { Route as ProfileRouteImport } from './routes/profile'
 import { Route as AuthCallbackRouteImport } from './routes/auth/callback'
+import { Route as DesignFormsRouteImport } from './routes/design/forms'
 import { Route as OpportunitiesIndexRouteImport } from './routes/opportunities/index'
 import { Route as OpportunitiesIdRouteImport } from './routes/opportunities/$id'
 import { Route as SettingsDiscoveryRouteImport } from './routes/settings/discovery'
@@ -37,6 +38,11 @@ const ProfileRoute = ProfileRouteImport.update({
 const AuthCallbackRoute = AuthCallbackRouteImport.update({
   id: '/auth/callback',
   path: '/auth/callback',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const DesignFormsRoute = DesignFormsRouteImport.update({
+  id: '/design/forms',
+  path: '/design/forms',
   getParentRoute: () => rootRouteImport,
 } as any)
 const OpportunitiesIndexRoute = OpportunitiesIndexRouteImport.update({
@@ -70,6 +76,7 @@ export interface FileRoutesByFullPath {
   '/chat': typeof ChatRoute
   '/profile': typeof ProfileRoute
   '/auth/callback': typeof AuthCallbackRoute
+  '/design/forms': typeof DesignFormsRoute
   '/opportunities/$id': typeof OpportunitiesIdRoute
   '/settings/discovery': typeof SettingsDiscoveryRoute
   '/settings/notifications': typeof SettingsNotificationsRoute
@@ -81,6 +88,7 @@ export interface FileRoutesByTo {
   '/chat': typeof ChatRoute
   '/profile': typeof ProfileRoute
   '/auth/callback': typeof AuthCallbackRoute
+  '/design/forms': typeof DesignFormsRoute
   '/opportunities/$id': typeof OpportunitiesIdRoute
   '/settings/discovery': typeof SettingsDiscoveryRoute
   '/settings/notifications': typeof SettingsNotificationsRoute
@@ -93,6 +101,7 @@ export interface FileRoutesById {
   '/chat': typeof ChatRoute
   '/profile': typeof ProfileRoute
   '/auth/callback': typeof AuthCallbackRoute
+  '/design/forms': typeof DesignFormsRoute
   '/opportunities/$id': typeof OpportunitiesIdRoute
   '/settings/discovery': typeof SettingsDiscoveryRoute
   '/settings/notifications': typeof SettingsNotificationsRoute
@@ -106,6 +115,7 @@ export interface FileRouteTypes {
     | '/chat'
     | '/profile'
     | '/auth/callback'
+    | '/design/forms'
     | '/opportunities/$id'
     | '/settings/discovery'
     | '/settings/notifications'
@@ -117,6 +127,7 @@ export interface FileRouteTypes {
     | '/chat'
     | '/profile'
     | '/auth/callback'
+    | '/design/forms'
     | '/opportunities/$id'
     | '/settings/discovery'
     | '/settings/notifications'
@@ -128,6 +139,7 @@ export interface FileRouteTypes {
     | '/chat'
     | '/profile'
     | '/auth/callback'
+    | '/design/forms'
     | '/opportunities/$id'
     | '/settings/discovery'
     | '/settings/notifications'
@@ -140,6 +152,7 @@ export interface RootRouteChildren {
   ChatRoute: typeof ChatRoute
   ProfileRoute: typeof ProfileRoute
   AuthCallbackRoute: typeof AuthCallbackRoute
+  DesignFormsRoute: typeof DesignFormsRoute
   OpportunitiesIdRoute: typeof OpportunitiesIdRoute
   SettingsDiscoveryRoute: typeof SettingsDiscoveryRoute
   SettingsNotificationsRoute: typeof SettingsNotificationsRoute
@@ -175,6 +188,13 @@ declare module '@tanstack/react-router' {
       path: '/auth/callback'
       fullPath: '/auth/callback'
       preLoaderRoute: typeof AuthCallbackRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/design/forms': {
+      id: '/design/forms'
+      path: '/design/forms'
+      fullPath: '/design/forms'
+      preLoaderRoute: typeof DesignFormsRouteImport
       parentRoute: typeof rootRouteImport
     }
     '/opportunities/': {
@@ -220,6 +240,7 @@ const rootRouteChildren: RootRouteChildren = {
   ChatRoute: ChatRoute,
   ProfileRoute: ProfileRoute,
   AuthCallbackRoute: AuthCallbackRoute,
+  DesignFormsRoute: DesignFormsRoute,
   OpportunitiesIdRoute: OpportunitiesIdRoute,
   SettingsDiscoveryRoute: SettingsDiscoveryRoute,
   SettingsNotificationsRoute: SettingsNotificationsRoute,
