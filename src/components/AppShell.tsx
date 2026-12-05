@@ -73,7 +73,8 @@ export function AppShell({ children }: { children: ReactNode }) {
   return (
     <div className="mx-auto flex min-h-screen max-w-5xl flex-col px-4">
       <header className="flex flex-wrap items-center justify-between gap-3 border-b py-4">
-        <Link to="/" className="font-mono text-sm font-medium tracking-tight no-underline">
+        <Link to="/" className="flex items-center gap-2 font-mono text-sm font-medium tracking-tight no-underline">
+          <img src="/favicon.svg" alt="" className="size-6" />
           opportunitist
         </Link>
         <nav className="flex items-center gap-4 text-sm">
