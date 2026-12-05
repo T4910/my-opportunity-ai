@@ -36,6 +36,11 @@ describe("redactSensitive", () => {
     );
     const link = "see https://x.org/jobs/12345678901?id=08012345678 and www.y.org/p/12345678901";
     expect(redactSensitive(link, {})).toBe(link);
+    for (const gap of [" ", "\n"]) {
+      expect(redactSensitive(`https://example.org/2027${gap}09012345678`, {})).toBe(
+        `https://example.org/2027${gap}${REDACTED_PHONE}`,
+      );
+    }
   });
 
   it("keeps dates, times, grades, year ranges and amounts intact", () => {
@@ -99,13 +104,15 @@ describe("the model boundary", () => {
           system: `Profile: lives at ${VALUES.address}`,
           messages: [
             { role: "user", content: "my number is 0801 234 5678" },
+            { role: "user", content: "https://example.org/2027\n09012345678" },
             { role: "user", content: [{ type: "text", content: `passport ${VALUES.passport_number}` }] },
           ],
         }),
       ).pipe(Effect.provide(layer)),
     );
     const sent = JSON.stringify(seen[0]);
-    expect(sent).not.toMatch(/Allen|A12345678|0801 234 5678/);
+    expect(sent).not.toMatch(/Allen|A12345678|0801 234 5678|09012345678/);
+    expect(sent).toContain("https://example.org/2027");
     expect(sent).toContain("{{address}}");
     expect(sent).toContain("{{phone}}");
     expect(sent).toContain("{{passport_number}}");
@@ -125,6 +132,13 @@ describe("the Telegram boundary", () => {
     const reminder = "⏰ 3 days: <b>Call 080–1234–5678 &amp; phone=09012345678</b>";
     const out = await Effect.runPromise(redactHtml(reminder).pipe(Effect.provide(Redactor.fromValues({}))));
     expect(out).toBe(`⏰ 3 days: <b>Call ${REDACTED_PHONE} &amp; phone=${REDACTED_PHONE}</b>`);
+  });
+
+  it("does not let a link carry a phone number past the Telegram boundary", async () => {
+    const out = await Effect.runPromise(
+      redactHtml("<b>https://example.org/2027 09012345678</b>").pipe(Effect.provide(Redactor.fromValues({}))),
+    );
+    expect(out).toBe(`<b>https://example.org/2027 ${REDACTED_PHONE}</b>`);
   });
 
   it("refuses downloads past the byte limit even without size headers", async () => {

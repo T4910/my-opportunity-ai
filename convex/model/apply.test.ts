@@ -220,6 +220,18 @@ describe("attachments", () => {
     expect(missing).toEqual(["NYSC certificate"]);
   });
 
+  it("keeps a generic certificate as an alternative to a degree certificate", () => {
+    const professional = doc("pro", "certificate");
+    for (const requirement of [
+      "Degree certificate or professional certificate",
+      "Degree certificate or IELTS certificate",
+    ]) {
+      const { chosen, missing } = chooseAttachments([professional], [requirement], null);
+      expect(chosen.map((d) => d.id)).toEqual(["pro"]);
+      expect(missing).toEqual([]);
+    }
+  });
+
   it("needs every part joined by 'and', even when one part is a choice", () => {
     const requirement = ["CV and either a transcript or a degree certificate"];
     expect(chooseAttachments([docs[0]!], requirement, docs[0]!).missing).toEqual(["transcript or degree certificate"]);

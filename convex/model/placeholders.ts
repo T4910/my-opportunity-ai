@@ -135,10 +135,20 @@ function touchedWords(text: string, start: number, end: number): Array<string> {
  * it ("06.12.34.56.78", "080 12.34.5678") get it masked.
  */
 function maskUnknownPhones(text: string): string {
-  const links = [...text.matchAll(URL)].map((m) => [m.index, m.index + m[0].length] as const);
-  const inLink = (at: number) => links.some(([start, end]) => at >= start && at < end);
+  // Links are cut out first and the text between them is masked on its own,
+  // so a match can't start in a link ("…/2027") and carry a phone out of it.
+  let out = "";
+  let last = 0;
+  for (const link of text.matchAll(URL)) {
+    out += maskSpan(text.slice(last, link.index)) + link[0];
+    last = link.index + link[0].length;
+  }
+  return out + maskSpan(text.slice(last));
+}
+
+function maskSpan(text: string): string {
   return text.replace(UNKNOWN_PHONE, (match, offset: number) => {
-    if (match.replace(/\D/g, "").length < 10 || inLink(offset)) return match;
+    if (match.replace(/\D/g, "").length < 10) return match;
     const words = touchedWords(text, offset, offset + match.length);
     return words.every((word) => NOT_A_PHONE.test(word)) ? match : REDACTED_PHONE;
   });

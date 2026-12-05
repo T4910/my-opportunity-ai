@@ -32,6 +32,9 @@ const REQUIREMENT_KINDS: ReadonlyArray<[RegExp, Kind, string]> = [
   ],
 ];
 
+const SPECIFIC_CERTIFICATE =
+  /\b(?:degree|graduation|nysc|national youth service|service)\s+certificates?|certificates?\s+of\s+(?:graduation|national service)/gi;
+
 /** Things to upload that no vault kind covers, e.g. a passport scan. */
 const UPLOAD = /\b(?:copy|scan|proof|passport|id\b|identity|birth|letter|document|photo|portfolio|evidence)/i;
 /** Things written for the application, not uploaded from the vault. */
@@ -69,10 +72,13 @@ export function chooseAttachments(
     // attaches the CV and flags the scan.
     for (const clause of requirement.split(CONJUNCTION).map((c) => c.trim())) {
       if (!clause) continue;
-      let matched = REQUIREMENT_KINDS.filter(([pattern]) => pattern.test(clause));
-      // "Certificate of graduation" and "NYSC certificate" are specific kinds, not a generic certificate.
-      if (matched.some(([, kind]) => kind === "degree" || kind === "nysc"))
-        matched = matched.filter(([, kind]) => kind !== "certificate");
+      // "Certificate of graduation" and "NYSC certificate" are specific kinds;
+      // only a certificate left once those phrases are removed is a generic one
+      // ("degree certificate or professional certificate" offers both).
+      const generic = clause.replace(SPECIFIC_CERTIFICATE, " ");
+      const matched = REQUIREMENT_KINDS.filter(([pattern, kind]) =>
+        pattern.test(kind === "certificate" ? generic : clause),
+      );
       if (matched.length === 0) {
         if (UPLOAD.test(clause) && !WRITTEN.test(clause)) unmatched.push(clause);
         continue;
