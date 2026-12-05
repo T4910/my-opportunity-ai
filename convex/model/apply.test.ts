@@ -202,6 +202,24 @@ describe("attachments", () => {
     ]);
   });
 
+  it("judges each part of a combined requirement on its own", () => {
+    expect(chooseAttachments(docs, ["CV and passport scan"], docs[0]!)).toMatchObject({
+      missing: [],
+      unmatched: ["passport scan"],
+    });
+    expect(chooseAttachments(docs, ["CV, proof of residence"], docs[0]!).unmatched).toEqual(["proof of residence"]);
+    expect(chooseAttachments(docs, ["Personal statement and passport scan"], docs[0]!).unmatched).toEqual([
+      "passport scan",
+    ]);
+  });
+
+  it("treats a certificate of graduation as the degree, not a generic certificate", () => {
+    const degree = doc("deg", "degree");
+    const { chosen, missing } = chooseAttachments([degree], ["Certificate of graduation", "NYSC certificate"], null);
+    expect(chosen.map((d) => d.id)).toEqual(["deg"]);
+    expect(missing).toEqual(["NYSC certificate"]);
+  });
+
   it("needs every part joined by 'and', even when one part is a choice", () => {
     const requirement = ["CV and either a transcript or a degree certificate"];
     expect(chooseAttachments([docs[0]!], requirement, docs[0]!).missing).toEqual(["transcript or degree certificate"]);

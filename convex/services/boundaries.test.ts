@@ -29,6 +29,15 @@ describe("redactSensitive", () => {
     expect(redactSensitive(safe, VALUES)).toBe(safe);
   });
 
+  it("masks numbers after key/value punctuation but leaves link ids alone", () => {
+    expect(redactSensitive("phone=08012345678", {})).toBe(`phone=${REDACTED_PHONE}`);
+    expect(redactSensitive("tel:+447700900123; ref/08012345678", {})).toBe(
+      `tel:${REDACTED_PHONE}; ref/${REDACTED_PHONE}`,
+    );
+    const link = "see https://x.org/jobs/12345678901?id=08012345678 and www.y.org/p/12345678901";
+    expect(redactSensitive(link, {})).toBe(link);
+  });
+
   it("keeps dates, times, grades, year ranges and amounts intact", () => {
     for (const safe of [
       "Deadline 2027-03-01 23:59 UTC",
@@ -40,7 +49,14 @@ describe("redactSensitive", () => {
       expect(redactSensitive(safe, VALUES)).toBe(safe);
     }
     // Date-shaped pieces of a longer number are not set aside.
-    for (const phone of ["06.12.34.56.78", "080 12.34.5678", "0803-12.34.5678", "01/03/2027 1234"]) {
+    for (const phone of [
+      "06.12.34.56.78",
+      "080 12.34.5678",
+      "0803-12.34.5678",
+      "01/03/2027 1234",
+      "080–1234–5678",
+      "080—1234—5678",
+    ]) {
       expect(redactSensitive(`call ${phone} today`, {})).toBe(`call ${REDACTED_PHONE} today`);
     }
     expect(redactSensitive("Deadline 2027-03-01; call 0703 555 1234 5", VALUES)).toBe(
@@ -103,6 +119,12 @@ describe("the Telegram boundary", () => {
       redactHtml(html).pipe(Effect.provide(Redactor.fromValues({ address: "12 A & B Road", phone: "+2348012345678" }))),
     );
     expect(out).toBe("<b>Address:</b> {{address}} &lt;home&gt; — call {{phone}}");
+  });
+
+  it("masks unknown numbers in reminder text, whatever the separators", async () => {
+    const reminder = "⏰ 3 days: <b>Call 080–1234–5678 &amp; phone=09012345678</b>";
+    const out = await Effect.runPromise(redactHtml(reminder).pipe(Effect.provide(Redactor.fromValues({}))));
+    expect(out).toBe(`⏰ 3 days: <b>Call ${REDACTED_PHONE} &amp; phone=${REDACTED_PHONE}</b>`);
   });
 
   it("refuses downloads past the byte limit even without size headers", async () => {

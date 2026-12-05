@@ -165,16 +165,26 @@ const MIN_QUOTE_CHARS = 12;
 /** A paraphrased summary needs this share of its words in the quoted evidence. */
 const SUMMARY_COVERAGE = 0.6;
 
-const NEGATION = /\b(?:no|not|never|none|nor|cannot|without|unavailable|ineligible|excluded?)\b|n['’]t\b/i;
+const NEGATION = /\b(?:no|not|never|none|nor|cannot|without|unavailable|ineligible|excluded?)\b|n['’]t\b/gi;
+const negations = (text: string) => (text.match(NEGATION) ?? []).length;
 /** "Fully funded" and "fully funded … not available" disagree, whatever words they share. */
-const sameSense = (value: string, quote: string) => NEGATION.test(value) === NEGATION.test(quote);
+const sameSense = (value: string, quote: string) => negations(value) > 0 === negations(quote) > 0;
+/** Clauses of a quote: a claim must sit inside one, so negations elsewhere can't lend it words. */
+const clauses = (quote: string) =>
+  quote
+    .split(/[.;:!?]+/)
+    .map((c) => c.trim())
+    .filter(Boolean);
+/** `need` appears in `have` as one unbroken run of words. */
+const contiguous = (need: ReadonlyArray<string>, have: ReadonlyArray<string>) =>
+  need.length > 0 && have.some((_, i) => need.every((w, j) => have[i + j] === w));
 
 /**
  * Report fields outside `facts` that no fetched page backs up. A field is
  * verified only when the report quotes a fetched page for it, the quote is
  * really on that page, agrees with the claim on negation, and contains the
- * claim's words. Location, funding and each required document need one quote
- * holding all their words; the paraphrased summary needs most of its words
+ * claim's words. Location, funding and each required document need one clause
+ * of one quote stating them word for word with the same negations; the paraphrased summary needs most of its words
  * across its quotes, and every one of those quotes must agree with it. The
  * apply method is checked directly: the email or URL must appear on, or be, a
  * fetched page.
@@ -208,9 +218,16 @@ export function unverifiedFields(
   }
   const share = (need: ReadonlyArray<string>, have: ReadonlySet<string>) =>
     need.length === 0 ? 0 : need.filter((w) => have.has(w)).length / need.length;
-  /** One quote for this field agrees with the claim and holds all its words. */
+  /**
+   * One clause of one quote for this field states the claim: its words in
+   * order (stopwords aside), and exactly as many negations. "No tuition fees"
+   * is not backed by "No scholarships are offered; tuition fees apply", nor
+   * "fully funded" by "Not fully funded: no tuition fees are covered".
+   */
   const backedByOne = (field: ReportField, claim: string) =>
-    (quotes.get(field) ?? []).some((q) => sameSense(claim, q) && share(words(claim), new Set(words(q))) === 1);
+    (quotes.get(field) ?? []).some((q) =>
+      clauses(q).some((c) => negations(c) === negations(claim) && contiguous(words(claim), words(c))),
+    );
   const summaryBacked = () => {
     const qs = quotes.get("summary") ?? [];
     if (qs.length === 0 || !qs.every((q) => sameSense(report.summary, q))) return false;

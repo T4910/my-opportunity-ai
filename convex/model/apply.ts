@@ -65,14 +65,18 @@ export function chooseAttachments(
     else missing.push(`${label} (over the ${MAX_ATTACHMENTS}-file limit)`);
   };
   for (const requirement of requiredDocuments) {
-    const clauses = requirement.split(CONJUNCTION).filter((c) => c.trim());
-    const matchedAny = clauses.some((clause) => REQUIREMENT_KINDS.some(([pattern]) => pattern.test(clause)));
-    if (!matchedAny) {
-      if (UPLOAD.test(requirement) && !WRITTEN.test(requirement)) unmatched.push(requirement.trim());
-      continue;
-    }
-    for (const clause of clauses) {
-      const matched = REQUIREMENT_KINDS.filter(([pattern]) => pattern.test(clause));
+    // Each part joined by "and" is judged on its own: "CV and passport scan"
+    // attaches the CV and flags the scan.
+    for (const clause of requirement.split(CONJUNCTION).map((c) => c.trim())) {
+      if (!clause) continue;
+      let matched = REQUIREMENT_KINDS.filter(([pattern]) => pattern.test(clause));
+      // "Certificate of graduation" and "NYSC certificate" are specific kinds, not a generic certificate.
+      if (matched.some(([, kind]) => kind === "degree" || kind === "nysc"))
+        matched = matched.filter(([, kind]) => kind !== "certificate");
+      if (matched.length === 0) {
+        if (UPLOAD.test(clause) && !WRITTEN.test(clause)) unmatched.push(clause);
+        continue;
+      }
       if (matched.length > 1 && ALTERNATIVES.test(clause)) {
         const label = matched.map(([, , l]) => l).join(" or ");
         if (seen.has(label)) continue;

@@ -103,8 +103,14 @@ const NOT_A_PHONE = new RegExp(
   ].join("|")})$`,
 );
 
-/** Phone-like runs of 10+ digits not already known, e.g. a number typed into the chat. */
-const UNKNOWN_PHONE = /(?<![\w/=.-])\+?\d(?:[\s\-()./]*\d){9,14}(?![\w/-])/g;
+/**
+ * Phone-like runs of 10+ digits not already known, e.g. a number typed into
+ * the chat. Separators include Unicode dashes; key/value punctuation before
+ * the number ("phone=0801…") doesn't hide it. Links are skipped separately.
+ */
+const UNKNOWN_PHONE = /(?<![\w.])\+?\d(?:[\s\-‐‑‒–—―()./]*\d){9,14}(?!\w)/g;
+/** Links keep their numeric ids (`/jobs/12345678901`, `?id=…`). */
+const URL = /\b(?:https?:\/\/|www\.)\S+/gi;
 export const REDACTED_PHONE = "[phone number removed]";
 
 /**
@@ -129,8 +135,10 @@ function touchedWords(text: string, start: number, end: number): Array<string> {
  * it ("06.12.34.56.78", "080 12.34.5678") get it masked.
  */
 function maskUnknownPhones(text: string): string {
+  const links = [...text.matchAll(URL)].map((m) => [m.index, m.index + m[0].length] as const);
+  const inLink = (at: number) => links.some(([start, end]) => at >= start && at < end);
   return text.replace(UNKNOWN_PHONE, (match, offset: number) => {
-    if (match.replace(/\D/g, "").length < 10) return match;
+    if (match.replace(/\D/g, "").length < 10 || inLink(offset)) return match;
     const words = touchedWords(text, offset, offset + match.length);
     return words.every((word) => NOT_A_PHONE.test(word)) ? match : REDACTED_PHONE;
   });

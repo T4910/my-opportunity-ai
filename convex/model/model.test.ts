@@ -205,6 +205,18 @@ describe("report provenance", () => {
     expect(unverifiedFields(report, [page])).toEqual(["summary", "location", "funding", "requiredDocuments"]);
   });
 
+  it("rejects quotes whose negation is about something else", () => {
+    const text = "No scholarships are offered; tuition fees apply. Not fully funded: no tuition fees are covered.";
+    const evidence = (quote: string) => [{ field: "funding", sourceUrl: PAGE, quote }] as ResearchReport["evidence"];
+    const check = (funding: string, quote: string) =>
+      unverifiedFields({ ...base, funding, evidence: evidence(quote) }, [{ url: PAGE, text }]);
+    expect(check("No tuition fees", "No scholarships are offered; tuition fees apply.")).toContain("funding");
+    expect(check("Fully funded with no tuition fees", "Not fully funded: no tuition fees are covered.")).toContain(
+      "funding",
+    );
+    expect(check("Tuition fees apply", "No scholarships are offered; tuition fees apply.")).not.toContain("funding");
+  });
+
   it("rejects quotes that negate the claim, and claims pieced together from separate quotes", () => {
     const text =
       "Fully funded tuition and stipend are not available. Do not submit a CV. Tuition is covered. A stipend is paid.";
