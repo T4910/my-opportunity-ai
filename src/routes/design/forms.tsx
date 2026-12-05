@@ -19,7 +19,7 @@ const LOOKS = [
   ["dashed", "Dashed"],
   ["bevel", "Bevel"],
   ["terminal", "Terminal"],
-  ["ghost", "Ghost fill"],
+  ["ghost", "Ghost pills"],
   ["cards", "Field cards"],
   ["paper", "Paper"],
   ["filled", "Filled rule"],
