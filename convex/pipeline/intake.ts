@@ -10,7 +10,14 @@ import type { Id } from "../_generated/dataModel";
 import { internal } from "../_generated/api";
 import type { ActionCtx } from "../_generated/server";
 import { ASSESS_SYSTEM, EXTRACT_SYSTEM, RESEARCH_SYSTEM } from "../model/prompts";
-import { RESEARCH_BUDGET, dedupeCandidates, finalizeAssessment, rankResults, verifyCitations } from "../model/research";
+import {
+  RESEARCH_BUDGET,
+  dedupeCandidates,
+  finalizeAssessment,
+  rankResults,
+  unverifiedFields,
+  verifyCitations,
+} from "../model/research";
 import { AssessmentOutput, Extraction, ResearchReport, type Candidate } from "../model/schemas";
 import type { OpportunityCard } from "../model/telegram";
 import { canonicalUrl, dedupeKey, extractUrls, parseDeadline, truncate } from "../model/text";
@@ -26,11 +33,8 @@ export class IntakeRepo extends Context.Service<
   IntakeRepo,
   {
     profileContext(): Effect.Effect<{ compiled: string; tracks: ReadonlyArray<string> }, StoreError>;
-    findExisting(key: {
-      officialUrl: string | null;
-      dedupeKey: string;
-    }): Effect.Effect<Id<"opportunities"> | null, StoreError>;
-    save(draft: OpportunityDraft, existing: Id<"opportunities"> | null): Effect.Effect<Id<"opportunities">, StoreError>;
+    /** Inserts, or updates the row with the same official URL or dedupe key, atomically. */
+    save(draft: OpportunityDraft): Effect.Effect<Id<"opportunities">, StoreError>;
   }
 >()("opportunitist/pipeline/IntakeRepo") {
   // Return types are spelled out to avoid a circular inference through `internal`.
@@ -44,14 +48,8 @@ export class IntakeRepo extends Context.Service<
           call<{ compiled: string; tracks: Array<string> }>("profileContext", () =>
             ctx.runQuery(internal.vault.profileContext, {}),
           ),
-        findExisting: (key) =>
-          call<Id<"opportunities"> | null>("findExisting", () =>
-            ctx.runQuery(internal.opportunities.findExisting, key),
-          ),
-        save: (draft, existing) =>
-          call<Id<"opportunities">>("save", () =>
-            ctx.runMutation(internal.opportunities.saveFromPipeline, { draft, existingId: existing }),
-          ),
+        save: (draft) =>
+          call<Id<"opportunities">>("save", () => ctx.runMutation(internal.opportunities.saveFromPipeline, { draft })),
       }),
     );
   }
@@ -219,12 +217,12 @@ const processCandidate = Effect.fn("processCandidate")(function* (candidate: Can
     },
     assessment,
     sources: pages.map((p) => p.url),
+    unverifiedFields: unverifiedFields({ ...report, applyEmail, applyUrl }, pages),
     dedupeKey: dedupeKey({ title, organization, cycleYear: report.cycleYear }),
     intake: { source: input.source, text: truncate(input.text, 8_000), imageStorageId: input.imageStorageId },
     statusChangedAt: now,
   };
-  const existing = yield* repo.findExisting({ officialUrl: draft.officialUrl, dedupeKey: draft.dedupeKey });
-  const id = yield* repo.save(draft, existing);
+  const id = yield* repo.save(draft);
   return toCard(id, draft);
 });
 
@@ -253,12 +251,12 @@ const saveUnresearched = Effect.fn("saveUnresearched")(function* (candidate: Can
     },
     assessment: null,
     sources: [],
+    unverifiedFields: ["summary", "applyMethod"],
     dedupeKey: dedupeKey({ title: candidate.title, organization: candidate.organization, cycleYear: null }),
     intake: { source: input.source, text: truncate(input.text, 8_000), imageStorageId: input.imageStorageId },
     statusChangedAt: now,
   };
-  const existing = yield* repo.findExisting({ officialUrl: null, dedupeKey: draft.dedupeKey });
-  const id = yield* repo.save(draft, existing);
+  const id = yield* repo.save(draft);
   return toCard(id, draft);
 });
 
@@ -279,10 +277,27 @@ function toCard(id: Id<"opportunities">, draft: OpportunityDraft): OpportunityCa
 
 export const MAX_CANDIDATES = 8;
 
+/** Links in the message read before extraction, so a bare link still yields candidates. */
+export const INTAKE_LINK_FETCHES = 2;
+const INTAKE_PAGE_CHARS = 6_000;
+
 export const runIntake = Effect.fn("runIntake")(function* (input: IntakeInput) {
   const llm = yield* Llm;
+  const web = yield* Web;
+  const urls = extractUrls(input.text);
+  // Research re-reads these through the page cache, so this costs no extra fetches.
+  const linked = yield* Effect.forEach(
+    urls.filter(fetchable).slice(0, INTAKE_LINK_FETCHES),
+    (url) => web.fetchPage(url).pipe(Effect.option),
+    { concurrency: 2 },
+  );
+  const pageBlocks = linked.flatMap((p) =>
+    p._tag === "Some"
+      ? [`<linked_page url="${p.value.url}">\n${truncate(p.value.text, INTAKE_PAGE_CHARS)}\n</linked_page>`]
+      : [],
+  );
   const prompt = input.text
-    ? `Message:\n${input.text}\n\nURLs found: ${extractUrls(input.text).join(", ") || "none"}`
+    ? [`Message:\n${input.text}`, `URLs found: ${urls.join(", ") || "none"}`, ...pageBlocks].join("\n\n")
     : "Screenshot only, no caption.";
   const content: string | Array<ContentPart> = input.image
     ? [{ type: "text", content: prompt }, imagePart(input.image.base64, input.image.mimeType)]

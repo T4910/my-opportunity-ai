@@ -16,6 +16,7 @@ import { loadProfile } from "./vault";
 
 const MAX_MESSAGE_CHARS = 8_000;
 const TITLE_CHARS = 60;
+const MESSAGES_SHOWN = 100;
 
 type Channel = Doc<"chatThreads">["channel"];
 
@@ -61,15 +62,22 @@ export const context = internalQuery({
     const sources = await ctx.db.query("linkedSources").collect();
     const referees = await ctx.db.query("referees").collect();
     const opportunities = await ctx.db.query("opportunities").order("desc").take(200);
+    // Only messages after the summary are read; compacted history stays on disk.
     const after = thread.summarizedThrough ?? -1;
-    const messages = (await threadMessages(ctx, threadId))
-      .filter((m) => !m.pending && m.error === null && m._creationTime > after)
+    const messages = (
+      await ctx.db
+        .query("chatMessages")
+        .withIndex("by_thread", (q) => q.eq("threadId", threadId).gt("_creationTime", after))
+        .collect()
+    )
+      .filter((m) => !m.pending && m.error === null)
       .map((m) => ({ id: m._id, role: m.role, content: m.content, createdAt: m._creationTime }));
     return {
       profile: compileProfile({ profile, documents, stories, sources }),
       stories: storiesText(stories),
       opportunities: opportunitiesText(opportunities),
       summary: thread.summary,
+      summarizedThrough: thread.summarizedThrough,
       messages,
       placeholders: placeholderValues(profile, referees),
     };
@@ -121,11 +129,24 @@ export const addSuggestions = internalMutation({
   },
 });
 
+/**
+ * Saves a compaction only if nobody compacted since it started
+ * (`expectedThrough` is the watermark it read), so a slow compaction can't
+ * overwrite a newer summary. Returns whether it was saved.
+ */
 export const saveSummary = internalMutation({
-  args: { threadId: v.id("chatThreads"), summary: v.string(), through: v.number() },
-  handler: async (ctx, { threadId, summary, through }) => {
-    if (await ctx.db.get(threadId)) await ctx.db.patch(threadId, { summary, summarizedThrough: through });
-    return null;
+  args: {
+    threadId: v.id("chatThreads"),
+    summary: v.string(),
+    through: v.number(),
+    expectedThrough: v.union(v.number(), v.null()),
+  },
+  handler: async (ctx, { threadId, summary, through, expectedThrough }) => {
+    const thread = await ctx.db.get(threadId);
+    if (!thread || thread.summarizedThrough !== expectedThrough) return false;
+    if (expectedThrough !== null && through <= expectedThrough) return false;
+    await ctx.db.patch(threadId, { summary, summarizedThrough: through });
+    return true;
   },
 });
 
@@ -149,11 +170,19 @@ async function enqueueMessage(
 ) {
   const text = input.text.trim().slice(0, MAX_MESSAGE_CHARS);
   if (!text) throw new ConvexError({ code: "INVALID" as const, message: "Type a message" });
-  let threadId = input.threadId;
-  if (threadId) {
-    const thread = await ctx.db.get(threadId);
+  let threadId: Id<"chatThreads">;
+  if (input.threadId) {
+    const existingId = input.threadId;
+    threadId = existingId;
+    const thread = await ctx.db.get(existingId);
     if (!thread) throw new ConvexError({ code: "NOT_FOUND" as const, message: "Chat thread not found" });
-    const busy = (await threadMessages(ctx, threadId)).some((m) => m.pending);
+    // The pending reply is always the newest message, so only that one is read.
+    const last = await ctx.db
+      .query("chatMessages")
+      .withIndex("by_thread", (q) => q.eq("threadId", existingId))
+      .order("desc")
+      .first();
+    const busy = last?.pending === true;
     if (busy) throw new ConvexError({ code: "BUSY" as const, message: "Wait for the reply to the last message" });
   } else {
     threadId = await createThread(ctx, input.channel, text);
@@ -239,7 +268,14 @@ export const messages = ownerQuery({
         summary: thread.summary,
         summarizedThrough: thread.summarizedThrough,
       },
-      messages: await threadMessages(ctx, threadId),
+      // The latest messages only; older ones live on in the thread summary.
+      messages: (
+        await ctx.db
+          .query("chatMessages")
+          .withIndex("by_thread", (q) => q.eq("threadId", threadId))
+          .order("desc")
+          .take(MESSAGES_SHOWN)
+      ).reverse(),
     };
   },
 });

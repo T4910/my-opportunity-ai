@@ -4,8 +4,14 @@ import { internalMutation, internalQuery } from "./_generated/server";
 import { internal } from "./_generated/api";
 import { ownerMutation, ownerQuery } from "./lib/owner";
 import { canonicalUrl } from "./model/text";
+import { mergeSeen } from "./pipeline/discovery";
 
 export const MAX_SOURCES = 15;
+/** A check that started this long ago is assumed dead and can be claimed again. */
+export const CLAIM_TTL_MS = 30 * 60 * 1000;
+
+const claimed = (s: { checkingSince?: number | null }, now: number) =>
+  s.checkingSince != null && now - s.checkingSince < CLAIM_TTL_MS;
 
 export const activeSources = internalQuery({
   args: {},
@@ -15,9 +21,15 @@ export const activeSources = internalQuery({
       .sort((a, b) => (a.lastCheckedAt ?? 0) - (b.lastCheckedAt ?? 0)),
 });
 
-export const getSource = internalQuery({
-  args: { id: v.id("watchSources") },
-  handler: async (ctx, { id }) => ctx.db.get(id),
+/** Marks a source as being checked; null if missing or another check holds it. */
+export const claim = internalMutation({
+  args: { id: v.id("watchSources"), now: v.number() },
+  handler: async (ctx, { id, now }) => {
+    const source = await ctx.db.get(id);
+    if (!source || claimed(source, now)) return null;
+    await ctx.db.patch(id, { checkingSince: now });
+    return { url: source.url, label: source.label, seenKeys: source.seenKeys };
+  },
 });
 
 export const recordCheck = internalMutation({
@@ -28,8 +40,15 @@ export const recordCheck = internalMutation({
     seenKeys: v.union(v.array(v.string()), v.null()),
   },
   handler: async (ctx, { id, checkedAt, error, seenKeys }) => {
-    if (!(await ctx.db.get(id))) return;
-    await ctx.db.patch(id, { lastCheckedAt: checkedAt, lastError: error, ...(seenKeys ? { seenKeys } : {}) });
+    const source = await ctx.db.get(id);
+    if (!source) return;
+    await ctx.db.patch(id, {
+      lastCheckedAt: checkedAt,
+      lastError: error,
+      checkingSince: null,
+      // Union with what is stored now, so nothing seen is ever forgotten.
+      ...(seenKeys ? { seenKeys: mergeSeen(source.seenKeys, seenKeys) } : {}),
+    });
   },
 });
 
@@ -38,7 +57,11 @@ export const recordCheck = internalMutation({
 export const list = ownerQuery({
   args: {},
   handler: async (ctx) =>
-    (await ctx.db.query("watchSources").collect()).map(({ seenKeys, ...s }) => ({ ...s, seen: seenKeys.length })),
+    (await ctx.db.query("watchSources").collect()).map(({ seenKeys, checkingSince, ...s }) => ({
+      ...s,
+      seen: seenKeys.length,
+      checking: claimed({ checkingSince }, Date.now()),
+    })),
 });
 
 export const add = ownerMutation({
@@ -82,7 +105,11 @@ export const remove = ownerMutation({
 export const checkNow = ownerMutation({
   args: { id: v.id("watchSources") },
   handler: async (ctx, { id }) => {
-    if (!(await ctx.db.get(id))) throw new ConvexError({ code: "NOT_FOUND" as const, message: "Source not found" });
+    const source = await ctx.db.get(id);
+    if (!source) throw new ConvexError({ code: "NOT_FOUND" as const, message: "Source not found" });
+    if (claimed(source, Date.now())) {
+      throw new ConvexError({ code: "BUSY" as const, message: "Already checking that page" });
+    }
     await ctx.scheduler.runAfter(0, internal.discoveryWorker.run, { onlyId: id });
   },
 });

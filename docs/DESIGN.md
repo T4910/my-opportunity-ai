@@ -52,18 +52,26 @@ reasons for them. Terms in **bold** are defined in [GLOSSARY.md](./GLOSSARY.md).
    action replies "❌ Couldn't start". If the worker fails, it replies "❌ Failed: reason".
 2. **Extract** (`extract` chain). The LLM turns the input into one or more candidate
    opportunities. Screenshots use the `vision` chain (Q22).
-3. **Dedupe.** Within one input, candidates with the same normalised name and
-   organisation (or the same first link) are merged first. Saved opportunities are
+3. **Dedupe.** Within one input, candidates with the same normalised title (and the
+   same organisation, or one left blank), or the same first link, are merged
+   first. Blank fields are filled from the duplicate. Saved opportunities are
    then matched by official URL, then by a normalised `name|organisation|cycle-year`
-   key. Two candidates that resolve to one saved row produce one card.
+   key. That lookup runs inside the saving mutation, so concurrent workers can't
+   create two rows. Two candidates that resolve to one saved row produce one card.
 4. **Research** (deterministic, budgeted — Q21). At most 3 searches and 6 page
    fetches per opportunity. Pages are cached for 7 days. The pipeline, not the
    model, chooses what to fetch, so it works on providers without tool calling
    and the budget cannot be overrun.
+   Links in the user's message (up to 2, social sites skipped) are read **before**
+   extraction, so a bare link still yields candidates. Research re-reads them from
+   the page cache.
 5. **Report** (`research` chain). The LLM reads the fetched pages and returns facts.
    Every fact must cite one of the fetched URLs; any citation outside that set is
    rewritten to `unverified` in code. A deadline that only appears in the user's
-   own input (e.g. an Instagram post) is `unverified` and carries ⚠️.
+   own input (e.g. an Instagram post) is `unverified` and carries ⚠️. The other
+   report fields (summary, location, funding, required documents, how to apply) get
+   provenance too. `unverifiedFields` lists those no fetched page backs up; they
+   show ⚠ on the page and are marked "(unverified)" in drafting prompts.
 6. **Assess** (`extract` chain). The LLM compares the report with the compiled
    profile and returns a requirements checklist (hard/soft × met/unmet/unknown), a
    0–100 score and "why it isn't 100" reasons (Q8). Code clamps the score: an
@@ -174,8 +182,24 @@ values, leftover slop findings, attachments that failed, choices to pick by hand
 The Telegram reply lists the flags and links to the page; it never contains the
 draft or answers, since those hold filled-in sensitive values.
 
-Sensitive values reach models only as `{{placeholders}}`. Writing samples and the
-compiled profile are also passed through `redactSensitive` before prompting.
+Sensitive values reach models only as `{{placeholders}}`. Flags never quote an
+answer, since it may hold a filled-in value. An answer that isn't one of a
+question's choices stays on the sheet but is left out of the pre-fill link.
+Documents the opportunity requires but the vault lacks are flagged on every route.
+
+### Redaction boundaries
+
+Two services redact everything that leaves the app, so no pipeline can forget
+(`services/Redactor.ts`):
+
+- **`Llm`** redacts the system prompt and every text part of every message before
+  any provider call. That covers intake text, fetched pages, linked sources,
+  discovery listings, chat history and summaries.
+- **`Notifier`** redacts message and button text before Telegram.
+
+`redactSensitive` swaps stored values back to their placeholders. Phone numbers
+match however they are written (separators, `+234…` or `0…`). Any other phone-like
+run of 10+ digits becomes "[phone number removed]".
 
 `/opportunities/:id?go=apply` redirects:
 

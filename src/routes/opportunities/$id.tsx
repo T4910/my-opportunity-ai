@@ -18,29 +18,62 @@ const STATUSES: ReadonlyArray<Opportunity["status"]> = [
   "skipped",
 ];
 
+const OUTCOMES: ReadonlyArray<NonNullable<Opportunity["outcome"]>> = ["accepted", "rejected", "expired"];
+
 function StatusControl({ opportunity }: { opportunity: Opportunity }) {
   const setStatus = useOwnerMutation(api.opportunities.setStatus);
   const [error, setError] = useState<string | null>(null);
+  const [choosingOutcome, setChoosingOutcome] = useState(false);
+  const run = (status: Opportunity["status"], outcome?: NonNullable<Opportunity["outcome"]>) =>
+    void setStatus({ id: opportunity._id, status, outcome })
+      .then(() => setChoosingOutcome(false))
+      .catch((e) => setError(errorMessage(e)));
   return (
-    <div className="flex flex-wrap items-center gap-2">
-      {STATUSES.map((s) => (
-        <button
-          key={s}
-          type="button"
-          disabled={s === opportunity.status}
-          className="meta rounded-sm border px-2 py-1 hover:text-foreground disabled:bg-card disabled:text-foreground"
-          onClick={() =>
-            void setStatus({ id: opportunity._id, status: s, outcome: s === "outcome" ? "accepted" : undefined }).catch(
-              (e) => setError(errorMessage(e)),
-            )
-          }
-        >
-          {s}
-        </button>
-      ))}
-      {error && <span className="meta text-bad">{error}</span>}
+    <div className="space-y-2">
+      <div className="flex flex-wrap items-center gap-2">
+        {STATUSES.map((s) => (
+          <button
+            key={s}
+            type="button"
+            disabled={s === opportunity.status && s !== "outcome"}
+            className="meta rounded-sm border px-2 py-1 hover:text-foreground disabled:bg-card disabled:text-foreground"
+            onClick={() => (s === "outcome" ? setChoosingOutcome(true) : run(s))}
+          >
+            {s === "outcome" && opportunity.outcome ? `outcome: ${opportunity.outcome}` : s}
+          </button>
+        ))}
+        {error && <span className="meta text-bad">{error}</span>}
+      </div>
+      {choosingOutcome && (
+        <div className="flex flex-wrap items-center gap-2">
+          <span className="meta">how did it end?</span>
+          {OUTCOMES.map((o) => (
+            <button
+              key={o}
+              type="button"
+              className="meta rounded-sm border px-2 py-1 hover:text-foreground"
+              onClick={() => run("outcome", o)}
+            >
+              {o}
+            </button>
+          ))}
+          <button type="button" className="meta" onClick={() => setChoosingOutcome(false)}>
+            cancel
+          </button>
+        </div>
+      )}
     </div>
   );
+}
+
+/** ⚠ next to a report field no fetched page backed up. */
+function Unverified({ o, field }: { o: Opportunity; field: NonNullable<Opportunity["unverifiedFields"]>[number] }) {
+  return o.unverifiedFields?.includes(field) ? (
+    <span className="meta text-warn" title="Not found on any page that was read">
+      {" "}
+      ⚠ unverified
+    </span>
+  ) : null;
 }
 
 function OpportunityPage() {
@@ -69,13 +102,25 @@ function OpportunityPage() {
         <p className="meta">
           {o.organization || "—"} · {o.kind}
           {o.location ? ` · ${o.location}` : ""}
+          {o.location && <Unverified o={o} field="location" />}
         </p>
         <div className="flex flex-wrap items-center gap-3">
           <Score score={a?.score ?? null} verdict={a?.verdict ?? null} />
           <Deadline deadline={o.deadline} verified={o.deadlineVerified} text={o.deadlineText} />
           <StatusTag status={o.status} />
         </div>
-        {o.summary && <p className="max-w-prose text-sm">{o.summary}</p>}
+        {o.summary && (
+          <p className="max-w-prose text-sm">
+            {o.summary}
+            <Unverified o={o} field="summary" />
+          </p>
+        )}
+        {o.funding && (
+          <p className="meta">
+            funding: {o.funding}
+            <Unverified o={o} field="funding" />
+          </p>
+        )}
         <div className="flex flex-wrap gap-2 pt-1">
           {target && (
             <Button asChild size="sm">
@@ -91,6 +136,7 @@ function OpportunityPage() {
               </a>
             </Button>
           )}
+          {target && <Unverified o={o} field="applyMethod" />}
         </div>
       </div>
 
@@ -168,7 +214,12 @@ function OpportunityPage() {
             ))}
           </ul>
         )}
-        {o.requiredDocuments.length > 0 && <p className="meta mt-3">documents: {o.requiredDocuments.join(", ")}</p>}
+        {o.requiredDocuments.length > 0 && (
+          <p className="meta mt-3">
+            documents: {o.requiredDocuments.join(", ")}
+            <Unverified o={o} field="requiredDocuments" />
+          </p>
+        )}
       </Section>
 
       <Section title="Sources">

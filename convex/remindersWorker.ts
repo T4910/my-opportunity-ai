@@ -11,12 +11,14 @@ import { Notifier } from "./services/Notifier";
 import { runApp } from "./services/runtime";
 import type { ActionCtx } from "./_generated/server";
 
-async function runDaily(ctx: ActionCtx, force: boolean): Promise<number> {
+type Delivery = { attempted: number; sent: number };
+
+async function runDaily(ctx: ActionCtx, force: boolean): Promise<Delivery> {
   const chatId = Number(optionalEnv("TELEGRAM_OWNER_CHAT_ID") ?? NaN);
-  if (!Number.isFinite(chatId)) return 0;
+  if (!Number.isFinite(chatId)) return { attempted: 0, sent: 0 };
   const now = Date.now();
   const batch = await ctx.runMutation(internal.reminders.claimDaily, { now, force });
-  if (!batch) return 0;
+  if (!batch) return { attempted: 0, sent: 0 };
   const siteUrl = optionalEnv("SITE_URL")?.replace(/\/+$/, "") ?? "";
   const messages: Array<OutgoingMessage> = [
     ...batch.reminders.map((r) => formatReminder(r, siteUrl, now)),
@@ -24,16 +26,23 @@ async function runDaily(ctx: ActionCtx, force: boolean): Promise<number> {
   ];
   const digest = batch.digest ? formatDigest(batch.digest, now) : null;
   if (digest) messages.unshift(digest);
-  if (messages.length === 0) return 0;
-  // One failed message must not stop the rest.
-  await runApp(
+  if (messages.length === 0) return { attempted: 0, sent: 0 };
+  // One failed message must not stop the rest. Reminders were already logged,
+  // so a failed one is not retried (at most once); it is logged instead.
+  const sent = await runApp(
     ctx,
     Effect.gen(function* () {
       const notifier = yield* Notifier;
-      yield* Effect.forEach(messages, (m) => notifier.send(chatId, m).pipe(Effect.ignore), { discard: true });
+      const results = yield* Effect.forEach(messages, (m) =>
+        notifier.send(chatId, m).pipe(
+          Effect.as(true),
+          Effect.catch((error) => Effect.as(Effect.logError(`reminder not delivered: ${error.message}`), false)),
+        ),
+      );
+      return results.filter(Boolean).length;
     }),
   );
-  return messages.length;
+  return { attempted: messages.length, sent };
 }
 
 export const tick = internalAction({
@@ -46,5 +55,5 @@ export const tick = internalAction({
 /** "Send now" on the settings page: runs today's reminders and the digest immediately. */
 export const sendNow = ownerAction({
   args: {},
-  handler: async (ctx) => ({ sent: await runDaily(ctx, true) }),
+  handler: async (ctx): Promise<Delivery> => runDaily(ctx, true),
 });

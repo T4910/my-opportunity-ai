@@ -80,6 +80,7 @@ const opportunityDraft = {
   applyMethod: { type: "portal" as const, email: null, url: null },
   assessment: null,
   sources: ["https://o.org/a"],
+  unverifiedFields: [],
   dedupeKey: "t|o|?",
   intake: { source: "web" as const, text: "", imageStorageId: null },
   statusChangedAt: 1,
@@ -121,14 +122,16 @@ describe("opportunities", () => {
   it("does not move a progressed opportunity back to assessed on re-research", async () => {
     const t = convexTest(schema, modules);
     const draft = opportunityDraft;
-    const id = await t.mutation(internal.opportunities.saveFromPipeline, { draft, existingId: null });
+    const id = await t.mutation(internal.opportunities.saveFromPipeline, { draft });
+    // Same official page written differently: updates the same row.
     expect(
-      await t.query(internal.opportunities.findExisting, { officialUrl: "http://o.org/job", dedupeKey: "x" }),
+      await t.mutation(internal.opportunities.saveFromPipeline, {
+        draft: { ...draft, officialUrl: "http://o.org/job", dedupeKey: "x" },
+      }),
     ).toBe(id);
     await t.mutation(internal.opportunities.setStatusInternal, { id, status: "applied" });
     await t.mutation(internal.opportunities.saveFromPipeline, {
       draft: { ...draft, sources: ["https://o.org/b"] },
-      existingId: id,
     });
     const row = await t.run((ctx) => ctx.db.get(id));
     expect(row?.status).toBe("applied");
@@ -148,7 +151,7 @@ describe("applications", () => {
   it("queues one preparation per opportunity at a time", async () => {
     const t = convexTest(schema, modules);
     const sessionToken = await withSession(t);
-    const id = await t.mutation(internal.opportunities.saveFromPipeline, { draft: opportunityDraft, existingId: null });
+    const id = await t.mutation(internal.opportunities.saveFromPipeline, { draft: opportunityDraft });
     const first = await t.mutation(api.applications.prepare, { sessionToken, id });
     const second = await t.mutation(internal.applications.prepareFromTelegram, { id, chatId: OWNER });
     expect(second).toBe(first);
@@ -161,11 +164,9 @@ describe("applications", () => {
     const t = convexTest(schema, modules);
     const early = await t.mutation(internal.opportunities.saveFromPipeline, {
       draft: opportunityDraft,
-      existingId: null,
     });
     const applied = await t.mutation(internal.opportunities.saveFromPipeline, {
       draft: { ...opportunityDraft, officialUrl: null, dedupeKey: "other" },
-      existingId: null,
     });
     await t.mutation(internal.opportunities.setStatusInternal, { id: applied, status: "applied" });
     await t.mutation(internal.applications.save, { id: early, ...prepared });
@@ -197,7 +198,7 @@ describe("applications", () => {
         notes: "",
       },
     });
-    const id = await t.mutation(internal.opportunities.saveFromPipeline, { draft: opportunityDraft, existingId: null });
+    const id = await t.mutation(internal.opportunities.saveFromPipeline, { draft: opportunityDraft });
     const context = await t.query(internal.applications.context, { id });
     expect(context?.placeholders).toMatchObject({ phone: "+2348000000000", referee_1_email: "ada@x.ng" });
     expect(context?.profile).not.toContain("+2348000000000");
@@ -260,7 +261,6 @@ describe("reminders", () => {
     const t = convexTest(schema, modules);
     await t.mutation(internal.opportunities.saveFromPipeline, {
       draft: { ...opportunityDraft, deadline: Date.UTC(2026, 11, 10, 22, 59, 59) },
-      existingId: null,
     });
     expect(await t.mutation(internal.reminders.claimDaily, { now: MONDAY_8AM - 3_600_000, force: false })).toBeNull();
     const batch = await t.mutation(internal.reminders.claimDaily, { now: MONDAY_8AM, force: false });
@@ -411,5 +411,53 @@ describe("discovery sources", () => {
     const [row] = await t.query(api.discovery.list, { sessionToken });
     expect(row).toMatchObject({ url: "https://jobs.example/grad", label: "jobs.example", seen: 1, active: false });
     expect(await t.query(internal.discovery.activeSources, {})).toEqual([]);
+  });
+});
+
+describe("review fixes", () => {
+  it("never creates two rows for one opportunity saved concurrently", async () => {
+    const t = convexTest(schema, modules);
+    await Promise.all([
+      t.mutation(internal.opportunities.saveFromPipeline, { draft: opportunityDraft }),
+      t.mutation(internal.opportunities.saveFromPipeline, { draft: opportunityDraft }),
+    ]);
+    expect(await t.run((ctx) => ctx.db.query("opportunities").collect())).toHaveLength(1);
+  });
+
+  it("rejects a compaction that started before another one finished", async () => {
+    const t = convexTest(schema, modules);
+    const sessionToken = await withSession(t);
+    const threadId = await t.mutation(api.chat.send, { sessionToken, threadId: null, text: "hi" });
+    expect(
+      await t.mutation(internal.chat.saveSummary, { threadId, summary: "new", through: 10, expectedThrough: null }),
+    ).toBe(true);
+    expect(
+      await t.mutation(internal.chat.saveSummary, { threadId, summary: "stale", through: 5, expectedThrough: null }),
+    ).toBe(false);
+    expect((await t.query(api.chat.messages, { sessionToken, threadId }))?.thread.summary).toBe("new");
+  });
+
+  it("replaces a preparation run that died while running", async () => {
+    const t = convexTest(schema, modules);
+    const sessionToken = await withSession(t);
+    const id = await t.mutation(internal.opportunities.saveFromPipeline, { draft: opportunityDraft });
+    const first = await t.mutation(api.applications.prepare, { sessionToken, id });
+    await t.run((ctx) => ctx.db.patch(first, { status: "running", startedAt: Date.now() - 60 * 60 * 1000 }));
+    const second = await t.mutation(api.applications.prepare, { sessionToken, id });
+    expect(second).not.toBe(first);
+    expect((await t.run((ctx) => ctx.db.get(first)))?.status).toBe("failed");
+  });
+
+  it("lets only one discovery check hold a source", async () => {
+    const t = convexTest(schema, modules);
+    const sessionToken = await withSession(t);
+    const id = await t.mutation(api.discovery.add, { sessionToken, url: "https://jobs.example/x", label: "x" });
+    const now = Date.now();
+    expect(await t.mutation(internal.discovery.claim, { id, now })).not.toBeNull();
+    expect(await t.mutation(internal.discovery.claim, { id, now: now + 1000 })).toBeNull();
+    await expect(t.mutation(api.discovery.checkNow, { sessionToken, id })).rejects.toThrow(/Already checking/);
+    await t.mutation(internal.discovery.recordCheck, { id, checkedAt: now, error: null, seenKeys: ["a"] });
+    await t.mutation(internal.discovery.recordCheck, { id, checkedAt: now, error: null, seenKeys: ["b"] });
+    expect((await t.query(api.discovery.list, { sessionToken }))[0]).toMatchObject({ seen: 2, checking: false });
   });
 });

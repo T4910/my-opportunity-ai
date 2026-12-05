@@ -42,6 +42,7 @@ function minutesLeft(until: number, now: number) {
 
 function StatusLine({ status, now }: { status: Status; now: number }) {
   const clear = useOwnerMutation(api.providers.clearCooldown);
+  const [error, setError] = useState<string | null>(null);
   return (
     <span className="meta flex flex-wrap items-center gap-2">
       <span>
@@ -51,11 +52,16 @@ function StatusLine({ status, now }: { status: Status; now: number }) {
       {status.cooldownUntil !== null && (
         <span className="text-warn" title={status.cooldownReason ?? ""}>
           cooling {minutesLeft(status.cooldownUntil, now)}{" "}
-          <button type="button" className="underline" onClick={() => void clear({ key: status.key })}>
+          <button
+            type="button"
+            className="underline"
+            onClick={() => void clear({ key: status.key }).catch((e) => setError(errorMessage(e)))}
+          >
             clear
           </button>
         </span>
       )}
+      {error && <span className="text-bad">{error}</span>}
       {status.lastError && status.failures > 0 && (
         <span className="max-w-xs truncate" title={status.lastError}>
           last error: {status.lastError}
@@ -69,8 +75,19 @@ function ChainEditor({ task, providers, now }: { task: Task; providers: Overview
   const save = useOwnerMutation(api.providers.saveChain);
   const reset = useOwnerMutation(api.providers.resetChain);
   const [editing, setEditing] = useState(false);
-  const [entries, setEntries] = useState(task.entries.map(({ provider, model }) => ({ provider, model })));
+  const saved = () => task.entries.map(({ provider, model }) => ({ provider, model }));
+  const [entries, setEntries] = useState(saved);
   const [error, setError] = useState<string | null>(null);
+  /** Every edit starts from the saved chain; cancel and reset discard the draft. */
+  const startEditing = () => {
+    setEntries(saved());
+    setError(null);
+    setEditing(true);
+  };
+  const stopEditing = () => {
+    setEditing(false);
+    setError(null);
+  };
   const configured = new Set(providers.filter((p) => p.configured).map((p) => p.provider));
 
   const move = (i: number, by: number) => {
@@ -85,7 +102,7 @@ function ChainEditor({ task, providers, now }: { task: Task; providers: Overview
       title={`${task.task}${task.custom ? "" : " (default)"}`}
       aside={
         !editing && (
-          <button type="button" className="meta hover:text-foreground" onClick={() => setEditing(true)}>
+          <button type="button" className="meta hover:text-foreground" onClick={startEditing}>
             edit
           </button>
         )
@@ -155,10 +172,7 @@ function ChainEditor({ task, providers, now }: { task: Task; providers: Overview
               size="sm"
               onClick={() =>
                 void save({ task: task.task, entries })
-                  .then(() => {
-                    setEditing(false);
-                    setError(null);
-                  })
+                  .then(stopEditing)
                   .catch((err) => setError(errorMessage(err)))
               }
             >
@@ -168,12 +182,16 @@ function ChainEditor({ task, providers, now }: { task: Task; providers: Overview
               <Button
                 size="sm"
                 variant="outline"
-                onClick={() => void reset({ task: task.task }).then(() => setEditing(false))}
+                onClick={() =>
+                  void reset({ task: task.task })
+                    .then(stopEditing)
+                    .catch((err) => setError(errorMessage(err)))
+                }
               >
                 Reset to default
               </Button>
             )}
-            <Button size="sm" variant="outline" onClick={() => setEditing(false)}>
+            <Button size="sm" variant="outline" onClick={stopEditing}>
               Cancel
             </Button>
             {error && <span className="meta text-bad">{error}</span>}

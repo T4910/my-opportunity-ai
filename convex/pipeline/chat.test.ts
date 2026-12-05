@@ -38,6 +38,7 @@ function memoryRepo(messages: ChatContext["messages"], summary: string | null = 
           stories: "",
           opportunities: "- MSc AI — Edinburgh [assessed]",
           summary,
+          summarizedThrough: null,
           messages,
           placeholders: { phone: PHONE, full_name: "Tobi" },
         }),
@@ -47,7 +48,11 @@ function memoryRepo(messages: ChatContext["messages"], summary: string | null = 
           state.suggestions.push(...suggestions);
           return suggestions.map((s, i) => ({ id: `s${i}`, summary: s.summary }));
         }),
-      saveSummary: (_t, s, through) => Effect.sync(() => void state.summaries.push({ summary: s, through })),
+      saveSummary: (_t, s, through) =>
+        Effect.sync(() => {
+          state.summaries.push({ summary: s, through });
+          return true;
+        }),
     }),
   );
   return { layer, state };

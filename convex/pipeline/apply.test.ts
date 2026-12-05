@@ -186,11 +186,14 @@ describe("prepareApplication: Google Form", () => {
     expect(url.searchParams.has("entry.114")).toBe(false);
     expect(summary.flags).toEqual(
       expect.arrayContaining([
-        'Level: "Mid-level" is not one of the options; pick one yourself',
+        "Level: the suggested answer isn't one of the options; pick one on the form",
         "missing: {{date_of_birth}}; add it to your profile",
       ]),
     );
     expect(prompts(llm.calls)).not.toContain(PHONE);
+    // The invalid choice stays on the sheet as a suggestion, and no flag quotes a value.
+    expect(repo.saved[0]!.applySheet.find((f) => f.field === "Level")?.answer).toBe("Mid-level");
+    expect(summary.flags.join(" ")).not.toContain("Mid-level");
   });
 
   it("falls back to an apply sheet when the form can't be read", async () => {

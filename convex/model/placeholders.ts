@@ -53,16 +53,47 @@ export function fillPlaceholders(
 
 const PUBLIC_PLACEHOLDERS = new Set(["full_name", "email"]);
 
+/** True for placeholders whose values must never reach a model or Telegram. */
+export function isSensitivePlaceholder(name: string): boolean {
+  return !PUBLIC_PLACEHOLDERS.has(name) && !name.endsWith("_name") && !name.endsWith("_organization");
+}
+
+const escapeRegExp = (value: string) => value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+
 /**
- * Defence in depth: if a sensitive value somehow appears in text bound for a
- * model or Telegram, swap it back to its placeholder.
+ * A pattern for one stored value. Phone numbers match however they are
+ * written: any separators, and `+234…` or `0…` for Nigerian numbers.
+ */
+function valuePattern(name: string, value: string): RegExp | null {
+  const trimmed = value.trim();
+  if (trimmed.length < 4) return null;
+  if (name.endsWith("phone")) {
+    const digits = trimmed.replace(/\D/g, "");
+    if (digits.length < 7) return null;
+    const variants = new Set([digits]);
+    if (digits.startsWith("234")) variants.add(`0${digits.slice(3)}`);
+    if (digits.startsWith("0")) variants.add(`234${digits.slice(1)}`);
+    const spelled = [...variants].map((d) => d.split("").join("[\\s\\-().]*"));
+    return new RegExp(`\\(?\\+?(?:${spelled.join("|")})`, "g");
+  }
+  return new RegExp(escapeRegExp(trimmed), "gi");
+}
+
+/** Phone-like runs of 10+ digits not already known, e.g. a number typed into the chat. */
+const UNKNOWN_PHONE = /(?<![\w/=.-])\+?\d(?:[\s\-().]*\d){9,14}(?![\w/-])/g;
+export const REDACTED_PHONE = "[phone number removed]";
+
+/**
+ * Defence in depth at the model and Telegram boundaries: swaps stored
+ * sensitive values back to their placeholders and masks other phone-like
+ * numbers.
  */
 export function redactSensitive(text: string, values: Record<string, string>): string {
   let out = text;
   for (const [name, value] of Object.entries(values)) {
-    if (PUBLIC_PLACEHOLDERS.has(name) || name.endsWith("_name") || name.endsWith("_organization")) continue;
-    if (value.trim().length < 4) continue;
-    out = out.split(value).join(`{{${name}}}`);
+    if (!isSensitivePlaceholder(name)) continue;
+    const pattern = valuePattern(name, value);
+    if (pattern) out = out.replace(pattern, `{{${name}}}`);
   }
-  return out;
+  return out.replace(UNKNOWN_PHONE, (match) => (match.replace(/\D/g, "").length >= 10 ? REDACTED_PHONE : match));
 }

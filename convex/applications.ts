@@ -42,6 +42,7 @@ export const context = internalQuery({
         requiredDocuments: o.requiredDocuments,
         applyMethod: o.applyMethod,
         assessment: o.assessment,
+        unverifiedFields: o.unverifiedFields,
       },
       profile: compileProfile({ profile, documents, stories, sources }),
       styleTraits: profile.styleTraits,
@@ -65,6 +66,9 @@ export const documentFile = internalQuery({
     return doc ? { storageId: doc.storageId, fileName: doc.fileName, mimeType: doc.mimeType } : null;
   },
 });
+
+/** A preparation takes a minute or two; one "running" this long is dead. */
+export const STALE_RUN_MS = 15 * 60 * 1000;
 
 const EARLY_STATUSES = new Set(["captured", "researched", "assessed"]);
 
@@ -117,8 +121,14 @@ export async function enqueuePrepare(
     .query("runs")
     .withIndex("by_kind_status", (q) => q.eq("kind", "draft").eq("status", "queued"))
     .collect();
+  const now = Date.now();
   const existing = [...active, ...queued].find((r) => r.opportunityIds.includes(input.opportunityId));
-  if (existing) return existing._id;
+  if (existing) {
+    const startedAt = existing.startedAt ?? existing._creationTime;
+    if (now - startedAt < STALE_RUN_MS) return existing._id;
+    // A worker that died without closing its run must not block preparation forever.
+    await ctx.db.patch(existing._id, { status: "failed", error: "timed out", finishedAt: now });
+  }
 
   const runId = await ctx.db.insert("runs", {
     kind: "draft",

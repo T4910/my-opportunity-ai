@@ -93,6 +93,19 @@ export function rankResults<T extends { url: string }>(results: ReadonlyArray<T>
     .map((x) => x.r);
 }
 
+/** Empty fields of `base` taken from `other`; differing notes are kept side by side. */
+function fillBlanks<C extends { organization: string }>(base: C, other: C): C {
+  const merged = { ...base } as Record<string, unknown>;
+  for (const [key, value] of Object.entries(other)) {
+    const current = merged[key];
+    if ((current === null || current === "") && value !== null && value !== "") merged[key] = value;
+  }
+  const a = (base as { notes?: unknown }).notes;
+  const b = (other as { notes?: unknown }).notes;
+  if (typeof a === "string" && typeof b === "string" && a && b && !a.includes(b)) merged.notes = `${a}\n${b}`;
+  return merged as C;
+}
+
 /**
  * One screenshot often lists the same opportunity twice (a title card and a
  * caption). Merge candidates with the same normalised title and organisation,
@@ -102,12 +115,17 @@ export function dedupeCandidates<C extends { title: string; organization: string
   candidates: ReadonlyArray<C>,
 ): Array<C> {
   const merged: Array<C> = [];
-  const keyOf = (c: C) => `${normalizeName(c.title)}|${normalizeName(c.organization)}`;
+  // Same title, and the same organisation or one of them blank (a title card
+  // often omits the organisation its caption names).
+  const sameOpportunity = (a: C, b: C) => {
+    if (normalizeName(a.title) !== normalizeName(b.title)) return false;
+    const [x, y] = [normalizeName(a.organization), normalizeName(b.organization)];
+    return x === y || x === "" || y === "";
+  };
   const firstUrl = (c: C) => (c.urls[0] ? (canonicalUrl(c.urls[0]) ?? c.urls[0]) : null);
   for (const candidate of candidates) {
-    const key = keyOf(candidate);
     const url = firstUrl(candidate);
-    const index = merged.findIndex((m) => keyOf(m) === key || (url !== null && firstUrl(m) === url));
+    const index = merged.findIndex((m) => sameOpportunity(m, candidate) || (url !== null && firstUrl(m) === url));
     if (index < 0) {
       merged.push(candidate);
       continue;
@@ -122,7 +140,53 @@ export function dedupeCandidates<C extends { title: string; organization: string
         urls.push(u);
       }
     }
-    merged[index] = { ...existing, urls };
+    merged[index] = { ...fillBlanks(existing, candidate), urls };
   }
   return merged;
+}
+
+export type ReportField = "summary" | "location" | "funding" | "requiredDocuments" | "applyMethod";
+
+const tokens = (value: string) => (value.toLowerCase().match(/[a-z0-9]{4,}/g) ?? []).filter((t) => t !== "with");
+
+/** Most of the value's words appear in the fetched pages. */
+function supported(value: string, corpus: string): boolean {
+  const words = tokens(value);
+  if (words.length === 0) return true;
+  return words.filter((w) => corpus.includes(w)).length / words.length >= 0.6;
+}
+
+/**
+ * Report fields outside `facts` that no fetched page backs up. With no pages
+ * every filled field is unverified; the summary is a paraphrase, so it counts
+ * as verified whenever pages were read.
+ */
+export function unverifiedFields(
+  report: Pick<ResearchReport, "summary" | "location" | "funding" | "requiredDocuments" | "applyEmail" | "applyUrl">,
+  pages: ReadonlyArray<{ url: string; text: string }>,
+): Array<ReportField> {
+  const filled: Record<ReportField, boolean> = {
+    summary: report.summary.trim() !== "",
+    location: report.location.trim() !== "",
+    funding: report.funding.trim() !== "",
+    requiredDocuments: report.requiredDocuments.length > 0,
+    applyMethod: report.applyEmail !== null || report.applyUrl !== null,
+  };
+  const all = (Object.keys(filled) as Array<ReportField>).filter((f) => filled[f]);
+  if (pages.length === 0) return all;
+  const corpus = pages.map((p) => p.text.toLowerCase()).join("\n");
+  const pageUrls = new Set(pages.map((p) => canonicalUrl(p.url) ?? p.url));
+  const applyOk =
+    (report.applyEmail === null || corpus.includes(report.applyEmail.toLowerCase())) &&
+    (report.applyUrl === null ||
+      pageUrls.has(canonicalUrl(report.applyUrl) ?? report.applyUrl) ||
+      corpus.includes(report.applyUrl.toLowerCase()));
+  const ok: Record<ReportField, boolean> = {
+    summary: true,
+    location: supported(report.location, corpus),
+    funding: supported(report.funding, corpus),
+    requiredDocuments: report.requiredDocuments.every((d) => supported(d, corpus)),
+    applyMethod: applyOk,
+  };
+  return all.filter((f) => !ok[f]);
 }

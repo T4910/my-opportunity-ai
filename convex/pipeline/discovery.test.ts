@@ -4,7 +4,15 @@ import type { Id } from "../_generated/dataModel";
 import type { Candidate } from "../model/schemas";
 import { Llm } from "../services/Llm";
 import { Web } from "../services/Web";
-import { MAX_SEEN_KEYS, PER_SOURCE_LIMIT, discoverFromSource, mergeSeen, pickNew, seenKey } from "./discovery";
+import {
+  LISTING_MAX_AGE_MS,
+  MAX_SEEN_KEYS,
+  PER_SOURCE_LIMIT,
+  discoverFromSource,
+  mergeSeen,
+  pickNew,
+  seenKey,
+} from "./discovery";
 import { IntakeRepo } from "./intake";
 
 const NOW = Date.UTC(2026, 11, 5, 5);
@@ -55,7 +63,6 @@ function memoryRepo() {
     IntakeRepo,
     IntakeRepo.of({
       profileContext: () => Effect.succeed({ compiled: "# Applicant profile\nWants: jobs in the UK", tracks: [] }),
-      findExisting: () => Effect.succeed(null),
       save: (draft) =>
         Effect.sync(() => {
           saved.push(draft.title);
@@ -86,6 +93,9 @@ describe("discoverFromSource", () => {
     expect(result.seenKeys).toContain(seenKey(candidate("B")));
     expect(result.seenKeys).not.toContain(seenKey(candidate("E")));
     expect(llm.calls[0]!.request.system).toContain("listing page");
+    expect(result.attempted).toBe(PER_SOURCE_LIMIT);
+    // Listings are re-read after 20 hours, not the usual 7-day cache.
+    expect(web.log.fetchOptions[0]).toEqual({ url: LISTING, maxAgeMs: LISTING_MAX_AGE_MS });
   });
 
   it("does nothing when the page lists nothing relevant", async () => {

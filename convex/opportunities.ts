@@ -2,7 +2,16 @@ import { ConvexError, v, type Infer } from "convex/values";
 import { internalMutation, internalQuery, type MutationCtx } from "./_generated/server";
 import type { Doc, Id } from "./_generated/dataModel";
 import { ownerMutation, ownerQuery } from "./lib/owner";
-import { applyMethod, assessment, fact, intakeSource, opportunityKind, opportunityStatus, outcome } from "./schema";
+import {
+  applyMethod,
+  assessment,
+  fact,
+  intakeSource,
+  opportunityKind,
+  opportunityStatus,
+  outcome,
+  reportField,
+} from "./schema";
 import { canonicalUrl } from "./model/text";
 
 /** What the pipeline produces for one opportunity. */
@@ -23,6 +32,8 @@ export const opportunityDraft = v.object({
   applyMethod,
   assessment: v.union(assessment, v.null()),
   sources: v.array(v.string()),
+  /** Report fields (summary, funding…) no fetched page backs up. */
+  unverifiedFields: v.array(reportField),
   dedupeKey: v.string(),
   intake: v.object({
     source: intakeSource,
@@ -33,48 +44,57 @@ export const opportunityDraft = v.object({
 });
 export type OpportunityDraft = Infer<typeof opportunityDraft>;
 
-export const findExisting = internalQuery({
-  args: { officialUrl: v.union(v.string(), v.null()), dedupeKey: v.string() },
-  handler: async (ctx, { officialUrl, dedupeKey }) => {
-    const canonical = officialUrl ? canonicalUrl(officialUrl) : null;
-    if (canonical) {
-      const byUrl = await ctx.db
-        .query("opportunities")
-        .withIndex("by_officialUrl", (q) => q.eq("officialUrl", canonical))
-        .first();
-      if (byUrl) return byUrl._id;
-    }
-    const byKey = await ctx.db
+/** The saved opportunity with the same official page, else the same name|organisation|cycle key. */
+async function findExisting(
+  ctx: Pick<MutationCtx, "db">,
+  officialUrl: string | null,
+  dedupeKey: string,
+): Promise<Doc<"opportunities"> | null> {
+  if (officialUrl) {
+    const byUrl = await ctx.db
       .query("opportunities")
-      .withIndex("by_dedupeKey", (q) => q.eq("dedupeKey", dedupeKey))
+      .withIndex("by_officialUrl", (q) => q.eq("officialUrl", officialUrl))
       .first();
-    return byKey?._id ?? null;
-  },
-});
+    if (byUrl) return byUrl;
+  }
+  return ctx.db
+    .query("opportunities")
+    .withIndex("by_dedupeKey", (q) => q.eq("dedupeKey", dedupeKey))
+    .first();
+}
 
 const ACTIVE_STATUSES = new Set<Doc<"opportunities">["status"]>(["captured", "researched", "assessed"]);
 
+/**
+ * Inserts or updates by official URL / dedupe key. The lookup and the write
+ * happen in this one mutation, which Convex runs serializably, so two workers
+ * saving the same opportunity at once cannot create two rows.
+ */
 export const saveFromPipeline = internalMutation({
-  args: { draft: opportunityDraft, existingId: v.union(v.id("opportunities"), v.null()) },
-  handler: async (ctx, { draft, existingId }): Promise<Id<"opportunities">> => {
+  args: { draft: opportunityDraft },
+  handler: async (ctx, { draft }): Promise<Id<"opportunities">> => {
     const officialUrl = draft.officialUrl ? canonicalUrl(draft.officialUrl) : null;
     const status: Doc<"opportunities">["status"] = draft.assessment ? "assessed" : "captured";
-    if (existingId) {
-      const existing = await ctx.db.get(existingId);
-      if (existing) {
-        // Re-research refreshes facts but never moves an opportunity the user
-        // has progressed (preparing, applied…) back to "assessed".
-        const keepStatus = !ACTIVE_STATUSES.has(existing.status);
-        await ctx.db.patch(existingId, {
-          ...draft,
-          officialUrl: officialUrl ?? existing.officialUrl,
-          assessment: draft.assessment ?? existing.assessment,
-          status: keepStatus ? existing.status : status,
-          statusChangedAt: keepStatus ? existing.statusChangedAt : draft.statusChangedAt,
-          sources: [...new Set([...existing.sources, ...draft.sources])],
-        });
+    const existing = await findExisting(ctx, officialUrl, draft.dedupeKey);
+    if (existing) {
+      const existingId = existing._id;
+      if (!draft.assessment && existing.assessment) {
+        // A failed re-research must not wipe an earlier researched record.
+        await ctx.db.patch(existingId, { sources: [...new Set([...existing.sources, ...draft.sources])] });
         return existingId;
       }
+      // Re-research refreshes facts but never moves an opportunity the user
+      // has progressed (preparing, applied…) back to "assessed".
+      const keepStatus = !ACTIVE_STATUSES.has(existing.status);
+      await ctx.db.patch(existingId, {
+        ...draft,
+        officialUrl: officialUrl ?? existing.officialUrl,
+        assessment: draft.assessment ?? existing.assessment,
+        status: keepStatus ? existing.status : status,
+        statusChangedAt: keepStatus ? existing.statusChangedAt : draft.statusChangedAt,
+        sources: [...new Set([...existing.sources, ...draft.sources])],
+      });
+      return existingId;
     }
     return await ctx.db.insert("opportunities", {
       ...draft,

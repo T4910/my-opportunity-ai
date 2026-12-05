@@ -90,6 +90,8 @@ export const discoverFromSource = Effect.fn("discoverFromSource")(function* (sou
   return {
     cards: result.cards,
     failures: result.failures,
+    /** Candidates sent to research, whatever came of them; this is what the budget counts. */
+    attempted: fresh.length,
     remaining: overflow.length,
     seenKeys: mergeSeen(
       source.seenKeys,

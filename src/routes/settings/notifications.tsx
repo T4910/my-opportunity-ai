@@ -55,8 +55,14 @@ function NotificationsForm({ initial }: { initial: Settings }) {
   async function onSendNow() {
     setStatus("sending…");
     try {
-      const { sent } = await sendNow({});
-      setStatus(sent ? `sent ${sent} message${sent === 1 ? "" : "s"} to Telegram` : "nothing to send today");
+      const { attempted, sent } = await sendNow({});
+      setStatus(
+        attempted === 0
+          ? "nothing to send today"
+          : sent === attempted
+            ? `sent ${sent} message${sent === 1 ? "" : "s"} to Telegram`
+            : `sent ${sent} of ${attempted}; check the bot token and chat id`,
+      );
     } catch (e) {
       setStatus(errorMessage(e));
     }

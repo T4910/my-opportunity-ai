@@ -18,37 +18,39 @@ export const DAILY_LIMIT = 6;
 export const run = internalAction({
   args: { onlyId: v.optional(v.id("watchSources")) },
   handler: async (ctx, { onlyId }) => {
-    const sources: Array<Doc<"watchSources">> = onlyId
-      ? [await ctx.runQuery(internal.discovery.getSource, { id: onlyId })].filter((s): s is Doc<"watchSources"> => !!s)
-      : await ctx.runQuery(internal.discovery.activeSources, {});
-    if (sources.length === 0) return;
+    const ids = onlyId
+      ? [onlyId]
+      : (await ctx.runQuery(internal.discovery.activeSources, {})).map((s: Doc<"watchSources">) => s._id);
+    if (ids.length === 0) return;
 
     const cards: Array<OpportunityCard> = [];
     const problems: Array<string> = [];
+    let attempted = 0;
     let remaining = 0;
-    for (const source of sources) {
-      const budget = DAILY_LIMIT - cards.length;
+    for (const id of ids) {
+      const budget = DAILY_LIMIT - attempted;
       if (budget <= 0) break;
-      const result = await runApp(ctx, discoverFromSource(source, budget).pipe(Effect.result));
-      const checkedAt = Date.now();
-      if (result._tag === "Success") {
-        cards.push(...result.success.cards);
-        problems.push(...result.success.failures);
-        remaining += result.success.remaining;
-        await ctx.runMutation(internal.discovery.recordCheck, {
-          id: source._id,
-          checkedAt,
-          error: null,
-          seenKeys: result.success.seenKeys,
-        });
-      } else {
-        problems.push(`${source.label}: ${result.failure.message}`);
-        await ctx.runMutation(internal.discovery.recordCheck, {
-          id: source._id,
-          checkedAt,
-          error: result.failure.message,
-          seenKeys: null,
-        });
+      // Claiming makes overlapping runs (cron + "check now") skip a source in progress.
+      const source = await ctx.runMutation(internal.discovery.claim, { id, now: Date.now() });
+      if (!source) continue;
+      let error: string | null = null;
+      let seenKeys: Array<string> | null = null;
+      try {
+        const result = await runApp(ctx, discoverFromSource(source, budget).pipe(Effect.result));
+        if (result._tag === "Success") {
+          cards.push(...result.success.cards);
+          problems.push(...result.success.failures);
+          attempted += result.success.attempted;
+          remaining += result.success.remaining;
+          seenKeys = result.success.seenKeys;
+        } else {
+          error = result.failure.message;
+        }
+      } catch (defect) {
+        error = defect instanceof Error ? defect.message : String(defect);
+      } finally {
+        if (error) problems.push(`${source.label}: ${error}`);
+        await ctx.runMutation(internal.discovery.recordCheck, { id, checkedAt: Date.now(), error, seenKeys });
       }
     }
 

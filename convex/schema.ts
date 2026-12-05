@@ -57,6 +57,14 @@ export const applyMethod = v.object({
   url: v.union(v.string(), v.null()),
 });
 
+export const reportField = v.union(
+  v.literal("summary"),
+  v.literal("location"),
+  v.literal("funding"),
+  v.literal("requiredDocuments"),
+  v.literal("applyMethod"),
+);
+
 export const applyField = v.object({
   field: v.string(),
   answer: v.string(),
@@ -270,6 +278,7 @@ export default defineSchema({
     applyMethod: applyMethod,
     assessment: v.union(assessment, v.null()),
     sources: v.array(v.string()),
+    unverifiedFields: v.optional(v.array(reportField)),
     dedupeKey: v.string(),
     intake: v.object({
       source: intakeSource,
@@ -419,5 +428,7 @@ export default defineSchema({
     lastCheckedAt: v.union(v.number(), v.null()),
     lastError: v.union(v.string(), v.null()),
     seenKeys: v.array(v.string()),
+    /** Set while a check runs, so overlapping checks don't research the same items twice. */
+    checkingSince: v.optional(v.union(v.number(), v.null())),
   }),
 });

@@ -18,6 +18,7 @@ import { PROVIDER_KEY_ENV, llmKey, type ChainEntry, type LlmTask, type ProviderN
 import { forLlm } from "../model/schemas";
 import { runChain } from "./chain";
 import { ChainExhausted, ProviderCallError, type StoreError } from "./errors";
+import { Redactor } from "./Redactor";
 import { Store } from "./Store";
 
 export type LlmMessage = { role: "user" | "assistant"; content: string | Array<ContentPart> };
@@ -101,8 +102,28 @@ export class Llm extends Context.Service<
     Effect.gen(function* () {
       const store = yield* Store;
       const client = yield* LlmClient;
+      const redactor = yield* Redactor;
 
-      const steps = Effect.fn("Llm.steps")(function* (task: LlmTask, request: LlmRequest) {
+      /** The model boundary: no request leaves without its text redacted. */
+      const sanitize = Effect.fn("Llm.sanitize")(function* (request: LlmRequest) {
+        const system = yield* redactor.redact(request.system);
+        const messages = yield* Effect.forEach(request.messages, (m) =>
+          typeof m.content === "string"
+            ? Effect.map(redactor.redact(m.content), (content): LlmMessage => ({ ...m, content }))
+            : Effect.map(
+                Effect.forEach(m.content, (part) =>
+                  part.type === "text"
+                    ? Effect.map(redactor.redact(part.content), (content): ContentPart => ({ ...part, content }))
+                    : Effect.succeed(part),
+                ),
+                (content): LlmMessage => ({ ...m, content }),
+              ),
+        );
+        return { ...request, system, messages };
+      });
+
+      const steps = Effect.fn("Llm.steps")(function* (task: LlmTask, raw: LlmRequest) {
+        const request = yield* sanitize(raw);
         const chain = yield* store.chain(task);
         return chain.map((entry) => ({
           key: llmKey(entry),

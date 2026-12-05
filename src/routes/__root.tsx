@@ -1,32 +1,13 @@
-import { HeadContent, Scripts, createRootRouteWithContext, type ErrorComponentProps } from "@tanstack/react-router";
+import { HeadContent, Scripts, createRootRouteWithContext } from "@tanstack/react-router";
 import type { QueryClient } from "@tanstack/react-query";
-import { useEffect } from "react";
 import ConvexProvider from "../integrations/convex/provider";
-import { AppShell, SignIn } from "#/components/AppShell";
-import { isUnauthorized, errorMessage } from "#/lib/convex";
-import { setSessionToken } from "#/lib/session";
+import { AppShell } from "#/components/AppShell";
+import { RootError } from "#/components/RootError";
 import { THEME_BOOT_SCRIPT } from "#/lib/theme";
 import appCss from "../styles.css?url";
 
 interface RouterContext {
   queryClient: QueryClient;
-}
-
-function RootError({ error, reset }: ErrorComponentProps) {
-  const unauthorized = isUnauthorized(error);
-  useEffect(() => {
-    if (unauthorized) setSessionToken(null);
-  }, [unauthorized]);
-  if (unauthorized) return <SignIn />;
-  return (
-    <div className="panel mx-auto mt-16 max-w-lg p-6">
-      <h1 className="mb-2 font-semibold">Something broke</h1>
-      <p className="meta mb-4 break-words">{errorMessage(error)}</p>
-      <button type="button" className="text-sm underline" onClick={reset}>
-        Try again
-      </button>
-    </div>
-  );
 }
 
 function RootDocument({ children }: { children: React.ReactNode }) {

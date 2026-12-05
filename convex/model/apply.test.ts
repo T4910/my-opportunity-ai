@@ -172,8 +172,14 @@ describe("attachments", () => {
   });
 
   it("adds documents the opportunity asks for", () => {
-    const chosen = chooseAttachments(docs, ["Academic transcript", "Two letters of recommendation", "CV"], docs[1]!);
+    const { chosen, missing } = chooseAttachments(
+      docs,
+      ["Academic transcript", "Two letters of recommendation", "CV", "Degree certificate", "Personal statement"],
+      docs[1]!,
+    );
     expect(chosen.map((d) => d.id)).toEqual(["cv-ml", "tr", "ref"]);
+    // No degree certificate in the vault; a statement is not a vault document.
+    expect(missing).toEqual(["Degree certificate"]);
   });
 });
 

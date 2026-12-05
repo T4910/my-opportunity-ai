@@ -24,20 +24,26 @@ const REQUIREMENT_KINDS: ReadonlyArray<[RegExp, Doc<"documents">["kind"]]> = [
   [/publication|paper|writing sample/i, "paper"],
 ];
 
-/** The chosen CV plus one document per required kind the vault has. */
+/**
+ * The chosen CV plus one document per required kind the vault has. `missing`
+ * lists requirements with no matching document, or cut by the attachment cap.
+ */
 export function chooseAttachments(
   documents: ReadonlyArray<DocRef>,
   requiredDocuments: ReadonlyArray<string>,
   cv: DocRef | null,
-): Array<DocRef> {
+): { chosen: Array<DocRef>; missing: Array<string> } {
   const chosen: Array<DocRef> = cv ? [cv] : [];
-  const kinds = new Set<Doc<"documents">["kind"]>();
+  const missing: Array<string> = [];
   for (const requirement of requiredDocuments) {
-    for (const [pattern, kind] of REQUIREMENT_KINDS) if (pattern.test(requirement)) kinds.add(kind);
+    const kinds = REQUIREMENT_KINDS.filter(([pattern]) => pattern.test(requirement)).map(([, kind]) => kind);
+    if (kinds.length === 0) continue; // CVs and free-text items (e.g. "statement") aren't vault documents
+    const doc = documents.find((d) => kinds.includes(d.kind));
+    if (!doc) missing.push(requirement);
+    else if (!chosen.some((c) => c.id === doc.id)) {
+      if (chosen.length < MAX_ATTACHMENTS) chosen.push(doc);
+      else missing.push(`${requirement} (over the ${MAX_ATTACHMENTS}-file limit)`);
+    }
   }
-  for (const kind of kinds) {
-    const doc = documents.find((d) => d.kind === kind);
-    if (doc && !chosen.some((c) => c.id === doc.id)) chosen.push(doc);
-  }
-  return chosen.slice(0, MAX_ATTACHMENTS);
+  return { chosen, missing };
 }

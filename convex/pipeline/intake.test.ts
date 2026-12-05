@@ -18,13 +18,12 @@ function memoryRepo(profile = "# Applicant profile\nName: Tobi\nFirst Class BSc 
     IntakeRepo,
     IntakeRepo.of({
       profileContext: () => Effect.succeed({ compiled: profile, tracks: ["frontend", "research"] }),
-      findExisting: ({ dedupeKey }) => Effect.succeed(saved.find((s) => s.draft.dedupeKey === dedupeKey)?.id ?? null),
-      save: (draft, existing) =>
+      save: (draft) =>
         Effect.sync(() => {
-          if (existing) {
-            const row = saved.find((s) => s.id === existing)!;
+          const row = saved.find((s) => s.draft.dedupeKey === draft.dedupeKey);
+          if (row) {
             row.draft = draft;
-            return existing;
+            return row.id;
           }
           const id = `opp${saved.length + 1}` as Id<"opportunities">;
           saved.push({ id, draft });
@@ -224,6 +223,18 @@ describe("screenshots", () => {
       ),
     );
     expect(result.cards).toHaveLength(1);
+  });
+});
+
+describe("bare links", () => {
+  it("reads a linked page before extraction so the model sees its content", async () => {
+    const llm = Llm.scripted({ extract: [{ isOpportunity: false, candidates: [] }] });
+    await Effect.runPromise(
+      runIntake({ text: OFFICIAL, image: null, source: "telegram", imageStorageId: null }).pipe(
+        Effect.provide(Layer.mergeAll(llm.layer, webFixtures().layer, memoryRepo().layer)),
+      ),
+    );
+    expect(JSON.stringify(llm.calls[0]!.request.messages)).toContain("Deadline 1 March 2027");
   });
 });
 

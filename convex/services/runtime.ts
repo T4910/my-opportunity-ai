@@ -12,6 +12,7 @@ import { ApplyRepo } from "../pipeline/apply";
 import { ChatRepo } from "../pipeline/chat";
 import { IntakeRepo } from "../pipeline/intake";
 import { Gmail } from "./Gmail";
+import { Redactor } from "./Redactor";
 import { Llm, LlmClient } from "./Llm";
 import { Notifier } from "./Notifier";
 import { Store } from "./Store";
@@ -33,13 +34,15 @@ function gmailLayer(ctx: ActionCtx): Layer.Layer<Gmail> {
 
 export function appLayer(ctx: ActionCtx): Layer.Layer<AppServices> {
   const store = Store.fromActionCtx(ctx);
-  const llm = Llm.layer.pipe(Layer.provide(LlmClient.live), Layer.provide(store));
+  const redactor = Redactor.fromActionCtx(ctx);
+  const llm = Llm.layer.pipe(Layer.provide(LlmClient.live), Layer.provide(store), Layer.provide(redactor));
+  const notifier = Notifier.telegram.pipe(Layer.provide(redactor));
   const web = Web.layer.pipe(Layer.provide(store));
   return Layer.mergeAll(
     store,
     llm,
     web,
-    Notifier.telegram,
+    notifier,
     gmailLayer(ctx),
     IntakeRepo.fromActionCtx(ctx),
     ApplyRepo.fromActionCtx(ctx),

@@ -4,6 +4,7 @@ import { internal } from "./_generated/api";
 import { ownerMutation, ownerQuery } from "./lib/owner";
 import { compileProfile, cvTracks, emptyProfile, type Profile } from "./model/profile";
 import { canonicalUrl } from "./model/text";
+import { isSensitivePlaceholder, placeholderValues } from "./model/placeholders";
 import { mergeTraits } from "./pipeline/sources";
 import { documentKind, profileFields } from "./schema";
 
@@ -337,5 +338,14 @@ export const removeStory = ownerMutation({
   args: { id: v.id("stories") },
   handler: async (ctx, { id }) => {
     if (await ctx.db.get(id)) await ctx.db.delete(id);
+  },
+});
+
+/** Sensitive values by placeholder name, for the Redactor. Internal only. */
+export const sensitiveValues = internalQuery({
+  args: {},
+  handler: async (ctx): Promise<Record<string, string>> => {
+    const values = placeholderValues(await loadProfile(ctx), await ctx.db.query("referees").collect());
+    return Object.fromEntries(Object.entries(values).filter(([name]) => isSensitivePlaceholder(name)));
   },
 });

@@ -1,5 +1,6 @@
 import { createRouter as createTanStackRouter } from "@tanstack/react-router";
 import { routeTree } from "./routeTree.gen";
+import { RootError } from "./components/RootError";
 
 import { setupRouterSsrQueryIntegration } from "@tanstack/react-router-ssr-query";
 
@@ -13,6 +14,8 @@ export function getRouter() {
     context,
     scrollRestoration: true,
     defaultPreload: "intent",
+    // Every route, not only the root, turns an expired session into a sign-in.
+    defaultErrorComponent: RootError,
     defaultPreloadStaleTime: 0,
   });
 

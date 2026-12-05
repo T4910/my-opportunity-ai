@@ -48,8 +48,7 @@ export const processIntakeRun = Effect.fn("processIntakeRun")(function* (run: Do
     let image: { base64: string; mimeType: string } | null = null;
     let imageStorageId = run.input.imageStorageId;
     if (run.input.telegramFileId) {
-      const file = yield* notifier.downloadFile(run.input.telegramFileId);
-      if (file.bytes.length > MAX_IMAGE_BYTES) return yield* Effect.fail(new Error(TOO_LARGE));
+      const file = yield* notifier.downloadFile(run.input.telegramFileId, MAX_IMAGE_BYTES);
       imageStorageId = yield* io.storeImage(file.bytes, file.mimeType);
       image = { base64: file.base64, mimeType: file.mimeType };
     } else if (imageStorageId) {

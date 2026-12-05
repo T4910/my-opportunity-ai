@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vite-plus/test";
 import { canonicalUrl, dedupeKey, extractUrls, htmlToText, parseDeadline } from "./text";
-import { finalizeAssessment, rankResults, verifyCitations } from "./research";
+import { dedupeCandidates, finalizeAssessment, rankResults, unverifiedFields, verifyCitations } from "./research";
 import { MAX_CHAIN_LENGTH, classifyFailure, cleanChain, cooldownUntil } from "./providers";
 import {
   daysUntil,
@@ -148,6 +148,59 @@ describe("provider failures", () => {
     expect(cooldownUntil("dailyQuota", now, null)).toBe(Date.UTC(2026, 11, 6));
     expect(cooldownUntil("badRequest", now, null)).toBeNull();
     expect(cooldownUntil("rateLimit", now, 1_000)).toBe(now + 5_000);
+  });
+});
+
+describe("report provenance", () => {
+  const report = {
+    summary: "A funded MSc.",
+    location: "Edinburgh, UK",
+    funding: "Fully funded tuition and stipend",
+    requiredDocuments: ["Transcript"],
+    applyEmail: null,
+    applyUrl: "https://apply.ed.ac.uk",
+  };
+
+  it("marks every filled field unverified when no page was read", () => {
+    expect(unverifiedFields(report, [])).toEqual([
+      "summary",
+      "location",
+      "funding",
+      "requiredDocuments",
+      "applyMethod",
+    ]);
+  });
+
+  it("checks fields against the fetched pages", () => {
+    const pages = [{ url: "https://apply.ed.ac.uk", text: "Study in Edinburgh, UK. Upload your transcript." }];
+    expect(unverifiedFields(report, pages)).toEqual(["funding"]);
+  });
+});
+
+describe("candidate merging", () => {
+  it("keeps details only the duplicate had", () => {
+    const base = {
+      title: "Chevening",
+      organization: "",
+      urls: [],
+      applyEmail: null,
+      deadlineIso: null,
+      deadlineText: "",
+      notes: "Title card",
+    };
+    const caption = {
+      ...base,
+      organization: "FCDO",
+      applyEmail: "apply@x.org",
+      deadlineIso: "2027-11-05",
+      notes: "From caption",
+    };
+    expect(dedupeCandidates([base, { ...caption, title: "chevening" }])[0]).toMatchObject({
+      title: "Chevening",
+      applyEmail: "apply@x.org",
+      deadlineIso: "2027-11-05",
+      notes: "Title card\nFrom caption",
+    });
   });
 });
 

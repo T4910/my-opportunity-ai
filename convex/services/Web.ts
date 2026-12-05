@@ -246,7 +246,12 @@ export class Web extends Context.Service<
     pages?: Record<string, Page>;
     html?: Record<string, string>;
   }) {
-    const log = { searches: [] as Array<string>, fetches: [] as Array<string> };
+    const log = {
+      searches: [] as Array<string>,
+      fetches: [] as Array<string>,
+      /** The options each fetch was called with, to check cache-age overrides. */
+      fetchOptions: [] as Array<{ url: string; maxAgeMs: number | null }>,
+    };
     const layer = Layer.succeed(
       Web,
       Web.of({
@@ -255,9 +260,10 @@ export class Web extends Context.Service<
             log.searches.push(query);
             return input.search?.[query] ?? Object.values(input.search ?? {})[0] ?? [];
           }),
-        fetchPage: (url) =>
+        fetchPage: (url, options) =>
           Effect.gen(function* () {
             log.fetches.push(url);
+            log.fetchOptions.push({ url, maxAgeMs: options?.maxAgeMs ?? null });
             const page = input.pages?.[url];
             if (!page) {
               return yield* new ChainExhausted({

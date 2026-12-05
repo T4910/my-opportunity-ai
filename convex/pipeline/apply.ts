@@ -45,6 +45,7 @@ export type ApplyOpportunity = Pick<
   | "requiredDocuments"
   | "applyMethod"
   | "assessment"
+  | "unverifiedFields"
 >;
 
 export type ApplyContext = {
@@ -114,17 +115,21 @@ export class ApplyRepo extends Context.Service<
 // ---- prompt building -------------------------------------------------------
 
 function opportunityBlock(o: ApplyOpportunity): string {
-  const facts = o.facts.map((f) => `- ${f.label}: ${f.value}`).join("\n");
+  const facts = o.facts.map((f) => `- ${f.label}: ${f.value}${f.verified ? "" : " (unverified)"}`).join("\n");
+  const mark = (field: NonNullable<ApplyOpportunity["unverifiedFields"]>[number]) =>
+    o.unverifiedFields?.includes(field) ? " (unverified; do not rely on it)" : "";
   return [
     "<opportunity>",
     `Title: ${o.title}`,
     `Organisation: ${o.organization}`,
     `Kind: ${o.kind}`,
-    o.location && `Location: ${o.location}`,
+    o.location && `Location: ${o.location}${mark("location")}`,
     o.deadlineText && `Deadline: ${o.deadlineText}`,
-    o.funding && `Funding: ${o.funding}`,
-    `Summary: ${o.summary}`,
-    o.requiredDocuments.length ? `Required documents: ${o.requiredDocuments.join("; ")}` : null,
+    o.funding && `Funding: ${o.funding}${mark("funding")}`,
+    `Summary: ${o.summary}${mark("summary")}`,
+    o.requiredDocuments.length
+      ? `Required documents: ${o.requiredDocuments.join("; ")}${mark("requiredDocuments")}`
+      : null,
     facts && `Facts:\n${facts}`,
     o.assessment?.reasons.length ? `Known gaps:\n${o.assessment.reasons.map((r) => `- ${r}`).join("\n")}` : null,
     "</opportunity>",
@@ -274,6 +279,7 @@ const prepareForm = Effect.fn("prepareForm")(function* (c: ApplyContext, formUrl
   const flags = new Set<string>();
   const byId = new Map(reply.answers.map((a) => [a.entryId, a.value.trim()]));
   const sheet: Array<ApplyField> = [];
+  const prefill: Array<{ entryId: string; value: string }> = [];
   for (const q of form.questions) {
     let answer = byId.get(q.entryId) ?? "";
     if (q.type === "paragraph" && answer) {
@@ -282,23 +288,20 @@ const prepareForm = Effect.fn("prepareForm")(function* (c: ApplyContext, formUrl
       for (const f of polished.flags) flags.add(`${q.title}: ${f}`);
     }
     answer = fill(answer, c, flags);
-    if (q.options.length && answer && !q.options.includes(answer)) {
-      flags.add(`${q.title}: "${answer}" is not one of the options; pick one yourself`);
-      answer = "";
-    }
+    // Flags never quote the answer: it may hold a filled-in sensitive value.
+    const invalidChoice = q.options.length > 0 && answer !== "" && !q.options.includes(answer);
+    if (invalidChoice) flags.add(`${q.title}: the suggested answer isn't one of the options; pick one on the form`);
     if (q.required && !answer) flags.add(`${q.title}: required, no answer`);
+    // Invalid choices stay on the sheet as a suggestion but are not pre-filled.
     sheet.push({ field: q.title, answer, googleEntryId: q.entryId });
+    // Dates and times need Google's split format, so they stay on the sheet too.
+    if (answer && !invalidChoice && q.type !== "date" && q.type !== "time")
+      prefill.push({ entryId: q.entryId, value: answer });
   }
 
-  // Pre-fill only what the form accepts as typed; dates and times need a
-  // split format, so they stay on the sheet.
-  const prefillable = sheet.filter((f, i) => f.answer && !["date", "time"].includes(form.questions[i]?.type ?? ""));
   const formPageUrl = page._tag === "Some" ? page.value.url : formUrl;
   return {
-    url: buildPrefillUrl(
-      formPageUrl,
-      prefillable.map((f) => ({ entryId: f.googleEntryId!, value: f.answer })),
-    ),
+    url: buildPrefillUrl(formPageUrl, prefill),
     sheet,
     flags: [...flags],
   };
@@ -338,7 +341,7 @@ export const prepareApplication = Effect.fn("prepareApplication")(function* (id:
   if (!c) return yield* new OpportunityNotFound({ id });
   const o = c.opportunity;
   const cv = chooseCv(c.documents, o.assessment?.suggestedTrack ?? null);
-  const attachments = chooseAttachments(c.documents, o.requiredDocuments, cv);
+  const { chosen: attachments, missing } = chooseAttachments(c.documents, o.requiredDocuments, cv);
 
   const formUrl = [o.applyMethod.url, o.officialUrl].find((u): u is string => !!u && isGoogleFormUrl(u)) ?? null;
   const useEmail = o.applyMethod.type === "email" || (o.applyMethod.type === "unknown" && !!o.applyMethod.email);
@@ -372,6 +375,10 @@ export const prepareApplication = Effect.fn("prepareApplication")(function* (id:
       route = "sheet";
     }
   }
+  // Every route needs the documents, so missing ones are flagged for all of them.
+  const missingFlags = missing.map((m) => `"${m}" is required but isn't in your vault; upload it on /profile`);
+  prepared = { ...prepared, flags: [...prepared.flags, ...missingFlags] };
+  if (prepared.draft) prepared = { ...prepared, draft: { ...prepared.draft, flags: prepared.flags } };
   yield* repo.save(id, prepared);
   return { title: o.title, route, gmailDraftId: prepared.gmailDraftId, flags: prepared.flags } satisfies PrepareSummary;
 });

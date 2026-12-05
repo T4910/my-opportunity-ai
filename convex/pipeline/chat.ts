@@ -42,6 +42,8 @@ export type ChatContext = {
   stories: string;
   opportunities: string;
   summary: string | null;
+  /** The summary's watermark when this context was read; compaction checks it hasn't moved. */
+  summarizedThrough: number | null;
   /** Finished messages after the summary, oldest first. */
   messages: ReadonlyArray<ChatHistoryMessage>;
   /** Sensitive values by placeholder name; used only to redact. */
@@ -62,7 +64,13 @@ export class ChatRepo extends Context.Service<
       threadId: Id<"chatThreads">,
       suggestions: ReadonlyArray<NewSuggestion>,
     ): Effect.Effect<Array<{ id: string; summary: string }>, StoreError>;
-    saveSummary(threadId: Id<"chatThreads">, summary: string, through: number): Effect.Effect<void, StoreError>;
+    /** False when another compaction got there first. */
+    saveSummary(
+      threadId: Id<"chatThreads">,
+      summary: string,
+      through: number,
+      expectedThrough: number | null,
+    ): Effect.Effect<boolean, StoreError>;
   }
 >()("opportunitist/pipeline/ChatRepo") {
   static fromActionCtx(ctx: Pick<ActionCtx, "runQuery" | "runMutation">): Layer.Layer<ChatRepo> {
@@ -79,8 +87,10 @@ export class ChatRepo extends Context.Service<
           call<Array<{ id: string; summary: string }>>("addSuggestions", () =>
             ctx.runMutation(internal.chat.addSuggestions, { threadId, suggestions: [...suggestions] }),
           ),
-        saveSummary: (threadId, summary, through) =>
-          call<null>("saveSummary", () => ctx.runMutation(internal.chat.saveSummary, { threadId, summary, through })),
+        saveSummary: (threadId, summary, through, expectedThrough) =>
+          call<boolean>("saveSummary", () =>
+            ctx.runMutation(internal.chat.saveSummary, { threadId, summary, through, expectedThrough }),
+          ),
       }),
     );
   }
@@ -184,6 +194,5 @@ export const compactThread = Effect.fn("compactThread")(function* (threadId: Id<
       },
     ],
   });
-  yield* repo.saveSummary(threadId, summary.trim(), older.at(-1)!.createdAt);
-  return true;
+  return yield* repo.saveSummary(threadId, summary.trim(), older.at(-1)!.createdAt, c.summarizedThrough);
 });

@@ -50,6 +50,7 @@ import type * as runs from "../runs.js";
 import type * as services_Gmail from "../services/Gmail.js";
 import type * as services_Llm from "../services/Llm.js";
 import type * as services_Notifier from "../services/Notifier.js";
+import type * as services_Redactor from "../services/Redactor.js";
 import type * as services_Store from "../services/Store.js";
 import type * as services_Web from "../services/Web.js";
 import type * as services_chain from "../services/chain.js";
@@ -109,6 +110,7 @@ declare const fullApi: ApiFromModules<{
   "services/Gmail": typeof services_Gmail;
   "services/Llm": typeof services_Llm;
   "services/Notifier": typeof services_Notifier;
+  "services/Redactor": typeof services_Redactor;
   "services/Store": typeof services_Store;
   "services/Web": typeof services_Web;
   "services/chain": typeof services_chain;
