@@ -227,6 +227,7 @@ textarea[data-slot="textarea"] {
   .chat-composer textarea[data-slot="textarea"] {
     min-height: 4.5rem;
   }
+}
 
 /* ---------- list items ----------
  * <ItemList>/<Item>: .items > .item > .item-head (.item-heading: .item-label +
