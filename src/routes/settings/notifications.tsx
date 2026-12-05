@@ -5,6 +5,7 @@ import { errorMessage, useOwnerAction, useOwnerMutation, useOwnerQuery } from "#
 import { Button } from "#/components/ui/button";
 import { Input } from "#/components/ui/input";
 import { Loading, Section } from "#/components/ui-bits";
+import { SettingsNav } from "#/components/SettingsNav";
 
 const WEEKDAYS = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"];
 /** Lagos is UTC+1 all year. */
@@ -129,7 +130,8 @@ function NotificationsPage() {
   const settings = useOwnerQuery(api.reminders.getSettings, {});
   return (
     <div className="space-y-4">
-      <h1 className="text-xl font-semibold">Notifications</h1>
+      <h1 className="text-xl font-semibold">Settings</h1>
+      <SettingsNav />
       {settings === undefined ? <Loading /> : <NotificationsForm initial={settings} />}
     </div>
   );

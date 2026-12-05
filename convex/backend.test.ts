@@ -364,3 +364,36 @@ describe("chat", () => {
     expect(stored?.messages.at(-1)?.content).toContain("{{phone}}");
   });
 });
+
+describe("provider settings", () => {
+  it("saves, uses and resets a custom chain, and clears cooldowns", async () => {
+    const t = convexTest(schema, modules);
+    const sessionToken = await withSession(t);
+    vi.stubEnv("GROQ_API_KEY", "x");
+    await t.mutation(api.providers.saveChain, {
+      sessionToken,
+      task: "chat",
+      entries: [{ provider: "groq", model: "llama-4" }],
+    });
+    expect(await t.query(internal.providers.chainForTask, { task: "chat" })).toEqual([
+      { provider: "groq", model: "llama-4" },
+    ]);
+    const now = Date.now();
+    await t.mutation(internal.providers.setCooldown, { key: "llm:groq:llama-4", until: now + 60_000, reason: "429" });
+    await t.mutation(internal.providers.recordUsage, { key: "llm:groq:llama-4", ok: false, error: "429" });
+
+    const overview = await t.query(api.providers.overview, { sessionToken, now });
+    const chat = overview.tasks.find((x) => x.task === "chat")!;
+    expect(chat.custom).toBe(true);
+    expect(chat.entries[0]).toMatchObject({ calls: 1, failures: 1, cooldownUntil: now + 60_000 });
+    expect(overview.providers.find((p) => p.provider === "groq")?.configured).toBe(true);
+
+    await t.mutation(api.providers.clearCooldown, { sessionToken, key: "llm:groq:llama-4" });
+    await t.mutation(api.providers.resetChain, { sessionToken, task: "chat" });
+    const after = await t.query(api.providers.overview, { sessionToken, now });
+    expect(after.tasks.find((x) => x.task === "chat")?.custom).toBe(false);
+    await expect(
+      t.mutation(api.providers.saveChain, { sessionToken, task: "chat", entries: [{ provider: "groq", model: " " }] }),
+    ).rejects.toThrow(/at least one/);
+  });
+});

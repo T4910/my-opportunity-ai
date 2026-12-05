@@ -106,6 +106,14 @@ Search and scraping are chains too:
 - **Scraper:** plain `fetch` + HTML-to-text → Jina Reader → Firecrawl. A step is
   used when the previous one is blocked or returns under 500 characters.
 
+`/settings/providers` shows each task's chain with this month's calls and
+failures, the last error and any active cooldown (which can be cleared). It also
+shows which API keys are set; a provider without a key is struck through and
+skipped. Chains are edited in place (add, reorder, remove, reset to default) and
+saved to `providerChains`. `cleanChain` trims model ids, drops blanks and
+duplicates, and allows 1 to 6 entries. Keys themselves stay in Convex environment
+variables, never in the database.
+
 ## 4. The vault (Q14, Q23, Q29)
 
 Four parts:

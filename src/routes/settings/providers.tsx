@@ -1,0 +1,239 @@
+import { createFileRoute } from "@tanstack/react-router";
+import { useEffect, useState } from "react";
+import { api } from "../../../convex/_generated/api";
+import type { FunctionReturnType } from "convex/server";
+import { errorMessage, useOwnerMutation, useOwnerQuery } from "#/lib/convex";
+import { Button } from "#/components/ui/button";
+import { Input } from "#/components/ui/input";
+import { Loading, Section } from "#/components/ui-bits";
+import { SettingsNav } from "#/components/SettingsNav";
+import { cn } from "#/lib/utils";
+
+type Overview = FunctionReturnType<typeof api.providers.overview>;
+type Task = Overview["tasks"][number];
+type Provider = Overview["providers"][number]["provider"];
+type Status = Pick<
+  Task["entries"][number],
+  "key" | "calls" | "failures" | "lastError" | "cooldownUntil" | "cooldownReason"
+>;
+
+const TASK_HELP: Record<Task["task"], string> = {
+  vision: "reads screenshots",
+  extract: "finds opportunities in posts; scores your chances",
+  research: "writes the research report from fetched pages",
+  draft: "emails, form answers, rewrites",
+  chat: "the general chat",
+};
+
+/** Rounded to the minute so the query isn't re-run on every render. */
+function useMinute() {
+  const [now, setNow] = useState(() => Math.floor(Date.now() / 60_000) * 60_000);
+  useEffect(() => {
+    const timer = setInterval(() => setNow(Math.floor(Date.now() / 60_000) * 60_000), 60_000);
+    return () => clearInterval(timer);
+  }, []);
+  return now;
+}
+
+function minutesLeft(until: number, now: number) {
+  const minutes = Math.max(1, Math.round((until - now) / 60_000));
+  return minutes >= 120 ? `${Math.round(minutes / 60)} h` : `${minutes} min`;
+}
+
+function StatusLine({ status, now }: { status: Status; now: number }) {
+  const clear = useOwnerMutation(api.providers.clearCooldown);
+  return (
+    <span className="meta flex flex-wrap items-center gap-2">
+      <span>
+        {status.calls} call{status.calls === 1 ? "" : "s"}
+        {status.failures ? `, ${status.failures} failed` : ""}
+      </span>
+      {status.cooldownUntil !== null && (
+        <span className="text-warn" title={status.cooldownReason ?? ""}>
+          cooling {minutesLeft(status.cooldownUntil, now)}{" "}
+          <button type="button" className="underline" onClick={() => void clear({ key: status.key })}>
+            clear
+          </button>
+        </span>
+      )}
+      {status.lastError && status.failures > 0 && (
+        <span className="max-w-xs truncate" title={status.lastError}>
+          last error: {status.lastError}
+        </span>
+      )}
+    </span>
+  );
+}
+
+function ChainEditor({ task, providers, now }: { task: Task; providers: Overview["providers"]; now: number }) {
+  const save = useOwnerMutation(api.providers.saveChain);
+  const reset = useOwnerMutation(api.providers.resetChain);
+  const [editing, setEditing] = useState(false);
+  const [entries, setEntries] = useState(task.entries.map(({ provider, model }) => ({ provider, model })));
+  const [error, setError] = useState<string | null>(null);
+  const configured = new Set(providers.filter((p) => p.configured).map((p) => p.provider));
+
+  const move = (i: number, by: number) => {
+    const next = [...entries];
+    const [item] = next.splice(i, 1);
+    next.splice(i + by, 0, item!);
+    setEntries(next);
+  };
+
+  return (
+    <Section
+      title={`${task.task}${task.custom ? "" : " (default)"}`}
+      aside={
+        !editing && (
+          <button type="button" className="meta hover:text-foreground" onClick={() => setEditing(true)}>
+            edit
+          </button>
+        )
+      }
+    >
+      <p className="meta mb-2">{TASK_HELP[task.task]}</p>
+      {!editing ? (
+        <ol className="space-y-1.5">
+          {task.entries.map((e, i) => (
+            <li key={e.key} className="flex flex-wrap items-baseline gap-x-3 text-sm">
+              <span className="meta w-4">{i + 1}.</span>
+              <span className={cn("font-mono", !configured.has(e.provider) && "text-muted-foreground line-through")}>
+                {e.provider}/{e.model}
+              </span>
+              <StatusLine status={e} now={now} />
+            </li>
+          ))}
+        </ol>
+      ) : (
+        <div className="space-y-2">
+          {entries.map((e, i) => (
+            <div key={i} className="grid grid-cols-[7rem_1fr_auto] items-center gap-2">
+              <select
+                className="h-9 rounded-sm border bg-background px-2 text-sm"
+                value={e.provider}
+                onChange={(ev) =>
+                  setEntries(entries.map((x, j) => (j === i ? { ...x, provider: ev.target.value as Provider } : x)))
+                }
+              >
+                {providers.map((p) => (
+                  <option key={p.provider} value={p.provider}>
+                    {p.provider}
+                  </option>
+                ))}
+              </select>
+              <Input
+                className="font-mono"
+                value={e.model}
+                onChange={(ev) => setEntries(entries.map((x, j) => (j === i ? { ...x, model: ev.target.value } : x)))}
+              />
+              <span className="meta flex gap-2">
+                <button type="button" disabled={i === 0} onClick={() => move(i, -1)}>
+                  ↑
+                </button>
+                <button type="button" disabled={i === entries.length - 1} onClick={() => move(i, 1)}>
+                  ↓
+                </button>
+                <button
+                  type="button"
+                  className="hover:text-bad"
+                  onClick={() => setEntries(entries.filter((_, j) => j !== i))}
+                >
+                  ✕
+                </button>
+              </span>
+            </div>
+          ))}
+          <div className="flex flex-wrap items-center gap-2">
+            <Button
+              size="sm"
+              variant="outline"
+              onClick={() => setEntries([...entries, { provider: "gemini", model: "" }])}
+            >
+              Add model
+            </Button>
+            <Button
+              size="sm"
+              onClick={() =>
+                void save({ task: task.task, entries })
+                  .then(() => {
+                    setEditing(false);
+                    setError(null);
+                  })
+                  .catch((err) => setError(errorMessage(err)))
+              }
+            >
+              Save
+            </Button>
+            {task.custom && (
+              <Button
+                size="sm"
+                variant="outline"
+                onClick={() => void reset({ task: task.task }).then(() => setEditing(false))}
+              >
+                Reset to default
+              </Button>
+            )}
+            <Button size="sm" variant="outline" onClick={() => setEditing(false)}>
+              Cancel
+            </Button>
+            {error && <span className="meta text-bad">{error}</span>}
+          </div>
+        </div>
+      )}
+    </Section>
+  );
+}
+
+function ProvidersPage() {
+  const now = useMinute();
+  const overview = useOwnerQuery(api.providers.overview, { now });
+  return (
+    <div className="space-y-4">
+      <h1 className="text-xl font-semibold">Settings</h1>
+      <SettingsNav />
+      {overview === undefined ? (
+        <Loading />
+      ) : (
+        <>
+          <Section title="API keys">
+            <p className="meta mb-2">
+              Set in the Convex dashboard (Settings → Environment variables). Models from a provider without a key are
+              skipped.
+            </p>
+            <ul className="grid gap-1 text-sm sm:grid-cols-2">
+              {overview.providers.map((p) => (
+                <li key={p.provider} className="flex justify-between gap-3">
+                  <span className="font-mono">{p.env}</span>
+                  <span className={cn("meta", p.configured ? "text-good" : "")}>
+                    {p.configured ? "set" : "not set"}
+                  </span>
+                </li>
+              ))}
+            </ul>
+          </Section>
+          <p className="meta">
+            Each task tries its models in order; a rate limit or quota error moves to the next and cools the failed one
+            down. Usage is for {overview.month}.
+          </p>
+          {overview.tasks.map((t) => (
+            <ChainEditor key={t.task} task={t} providers={overview.providers} now={now} />
+          ))}
+          <Section title="Search and scraping">
+            <ul className="space-y-1.5">
+              {overview.services.map((s) => (
+                <li key={s.key} className="flex flex-wrap items-baseline gap-x-3 text-sm">
+                  <span className={cn(!s.configured && "text-muted-foreground line-through")}>{s.label}</span>
+                  <StatusLine status={s} now={now} />
+                </li>
+              ))}
+            </ul>
+          </Section>
+        </>
+      )}
+    </div>
+  );
+}
+
+export const Route = createFileRoute("/settings/providers")({
+  component: ProvidersPage,
+});

@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vite-plus/test";
 import { canonicalUrl, dedupeKey, extractUrls, htmlToText, parseDeadline } from "./text";
 import { finalizeAssessment, rankResults, verifyCitations } from "./research";
-import { classifyFailure, cooldownUntil } from "./providers";
+import { MAX_CHAIN_LENGTH, classifyFailure, cleanChain, cooldownUntil } from "./providers";
 import {
   daysUntil,
   formatCard,
@@ -148,6 +148,25 @@ describe("provider failures", () => {
     expect(cooldownUntil("dailyQuota", now, null)).toBe(Date.UTC(2026, 11, 6));
     expect(cooldownUntil("badRequest", now, null)).toBeNull();
     expect(cooldownUntil("rateLimit", now, 1_000)).toBe(now + 5_000);
+  });
+});
+
+describe("chain editing", () => {
+  it("trims, drops blanks and duplicates, and enforces bounds", () => {
+    expect(
+      cleanChain([
+        { provider: "gemini", model: " gemini-3.5-flash " },
+        { provider: "gemini", model: "gemini-3.5-flash" },
+        { provider: "groq", model: "" },
+        { provider: "groq", model: "bad model" },
+      ]),
+    ).toEqual({ entries: [{ provider: "gemini", model: "gemini-3.5-flash" }] });
+    expect(cleanChain([])).toEqual({ error: "A chain needs at least one model" });
+    const many = Array.from({ length: MAX_CHAIN_LENGTH + 1 }, (_, i) => ({
+      provider: "groq" as const,
+      model: `m${i}`,
+    }));
+    expect("error" in cleanChain(many)).toBe(true);
   });
 });
 

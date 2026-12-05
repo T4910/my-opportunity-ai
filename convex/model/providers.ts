@@ -110,3 +110,32 @@ export function cooldownUntil(kind: FailureKind, now: number, retryAfterMs: numb
 export function monthKey(now: number): string {
   return new Date(now).toISOString().slice(0, 7);
 }
+
+/** Non-LLM services in chains, and the env var that enables each (null = always on). */
+export const SERVICE_KEYS: ReadonlyArray<{ key: string; label: string; env: string | null }> = [
+  { key: "search:tavily", label: "Tavily search", env: "TAVILY_API_KEY" },
+  { key: "search:gemini-grounding", label: "Gemini grounded search", env: "GEMINI_API_KEY" },
+  { key: "search:firecrawl", label: "Firecrawl search", env: "FIRECRAWL_API_KEY" },
+  { key: "scrape:fetch", label: "Plain fetch", env: null },
+  { key: "scrape:jina", label: "Jina Reader", env: null },
+  { key: "scrape:firecrawl", label: "Firecrawl scrape", env: "FIRECRAWL_API_KEY" },
+];
+
+export const MAX_CHAIN_LENGTH = 6;
+
+/** Trims, drops blanks and duplicates. Returns an error message for an unusable chain. */
+export function cleanChain(entries: ReadonlyArray<ChainEntry>): { entries: Array<ChainEntry> } | { error: string } {
+  const seen = new Set<string>();
+  const clean: Array<ChainEntry> = [];
+  for (const e of entries) {
+    const model = e.model.trim();
+    if (!model || /\s/.test(model)) continue;
+    const key = llmKey({ provider: e.provider, model });
+    if (seen.has(key)) continue;
+    seen.add(key);
+    clean.push({ provider: e.provider, model });
+  }
+  if (clean.length === 0) return { error: "A chain needs at least one model" };
+  if (clean.length > MAX_CHAIN_LENGTH) return { error: `At most ${MAX_CHAIN_LENGTH} models per chain` };
+  return { entries: clean };
+}
