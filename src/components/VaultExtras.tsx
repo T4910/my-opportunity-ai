@@ -111,7 +111,7 @@ export function Referees() {
                 </p>
                 <p className="meta">{[r.relationship, r.organization].filter(Boolean).join(" · ")}</p>
               </div>
-              <div className="flex gap-3">
+              <div className="flex shrink-0 gap-3 whitespace-nowrap">
                 <button type="button" className="meta hover:text-foreground" onClick={() => setEditing(r._id)}>
                   edit
                 </button>
