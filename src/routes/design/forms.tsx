@@ -46,6 +46,9 @@ const LOOKS = [
   ["underline-c", "Underline C"],
   ["underline-d", "Underline D"],
   ["underline-e", "Underline E"],
+  ["band-e1", "Side band × underline"],
+  ["band-e2", "Side band × heavy rule"],
+  ["band-e3", "Side band × lifted panel"],
 ] as const;
 
 const KEY = "opportunitist.look";

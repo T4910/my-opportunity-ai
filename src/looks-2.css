@@ -65,12 +65,12 @@ html[data-look="band-d"] textarea[data-slot="textarea"] {
 
 /* band-e: the band runs down the left side */
 @media (min-width: 640px) {
-  html[data-look="band-e"] .panel {
+  html[data-look^="band-e"] .panel {
     display: grid;
     grid-template-columns: 11rem 1fr;
     padding: 0;
   }
-  html[data-look="band-e"] .panel > div:first-child {
+  html[data-look^="band-e"] .panel > div:first-child {
     grid-row: span 3;
     margin: 0;
     padding: 1rem;
@@ -78,12 +78,12 @@ html[data-look="band-d"] textarea[data-slot="textarea"] {
     border-bottom: 0;
     border-right: 1px solid #00000066;
   }
-  html[data-look="band-e"] .panel > :not(:first-child) {
+  html[data-look^="band-e"] .panel > :not(:first-child) {
     grid-column: 2;
     margin: 0;
     padding: 1rem 1rem 0;
   }
-  html[data-look="band-e"] .panel > :last-child {
+  html[data-look^="band-e"] .panel > :last-child {
     padding-bottom: 1rem;
   }
 }
@@ -291,4 +291,67 @@ html[data-look="underline-e"] h2.label-caps {
 }
 html[data-look="underline-e"] :is(input[data-slot="input"], textarea[data-slot="textarea"], select) {
   font-family: var(--font-mono);
+}
+
+/* ===== Round 3: side band (20) crossed with the underline picks (19, 24, 33) =====
+ * band-e1/e2/e3 inherit the base band and band-e's side-band layout through
+ * [data-look^="band"] and [data-look^="band-e"]; only the fields and panel fill change. */
+
+/* band-e1 (20 × 19): side band, bare underline fields */
+html[data-look="band-e1"] :is(input[data-slot="input"], select) {
+  background: transparent;
+  border: 0;
+  border-bottom: 1px solid #8a8a8a;
+  border-radius: 0;
+  padding-inline: 0;
+}
+html[data-look="band-e1"] textarea[data-slot="textarea"] {
+  background: transparent;
+  border-color: #5a5a5a;
+}
+html[data-look="band-e1"] :is(input[data-slot="input"], select):focus-visible {
+  border-bottom-color: #f0f0f0;
+}
+
+/* band-e2 (20 × 24): side band, filled mono fields on a heavy rule */
+html[data-look="band-e2"] :is(input[data-slot="input"], textarea[data-slot="textarea"], select) {
+  font-family: var(--font-mono);
+  background: #222;
+  border: 0;
+  border-bottom: 3px solid #6a6a6a;
+  border-radius: 0;
+}
+html[data-look="band-e2"] :is(input[data-slot="input"], textarea[data-slot="textarea"], select):focus-visible {
+  border-bottom-color: #e0e0e0;
+}
+html[data-look="band-e2"] [data-slot="button"] {
+  border-radius: 0;
+}
+
+/* band-e3 (20 × 33): black page, lifted panel, dark band, underline fields */
+:root[data-look="band-e3"] {
+  --background: #0b0b0b;
+  --secondary-background: #242424;
+}
+html[data-look="band-e3"] .panel {
+  border: 1px solid #333;
+  border-radius: 4px;
+}
+html[data-look="band-e3"] .panel > div:first-child {
+  background: #151515;
+  border-right-color: #333;
+}
+html[data-look="band-e3"] :is(input[data-slot="input"], select) {
+  background: transparent;
+  border: 0;
+  border-bottom: 1px solid #9a9a9a;
+  border-radius: 0;
+  padding-inline: 0;
+}
+html[data-look="band-e3"] textarea[data-slot="textarea"] {
+  background: #161616;
+  border-color: #3a3a3a;
+}
+html[data-look="band-e3"] :is(input[data-slot="input"], select):focus-visible {
+  border-bottom-color: #fff;
 }
