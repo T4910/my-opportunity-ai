@@ -26,7 +26,8 @@ export class Web extends Context.Service<
   Web,
   {
     search(query: string, limit?: number): Effect.Effect<ReadonlyArray<SearchResult>, ChainExhausted | StoreError>;
-    fetchPage(url: string): Effect.Effect<Page, ChainExhausted | StoreError>;
+    /** `maxAgeMs` overrides the 7-day cache, e.g. for listing pages that change daily. */
+    fetchPage(url: string, options?: { maxAgeMs?: number }): Effect.Effect<Page, ChainExhausted | StoreError>;
     /** Raw HTML with redirects followed, uncached (for Google Forms). */
     fetchHtml(url: string): Effect.Effect<{ url: string; html: string }, ProviderCallError>;
   }
@@ -210,10 +211,10 @@ export class Web extends Context.Service<
         ]);
       });
 
-      const fetchPage = Effect.fn("Web.fetchPage")(function* (url: string) {
+      const fetchPage = Effect.fn("Web.fetchPage")(function* (url: string, maxAgeMs: number = PAGE_CACHE_MS) {
         const key = canonicalUrl(url) ?? url;
         const now = yield* Clock.currentTimeMillis;
-        const cached = yield* store.cachedPage(key, PAGE_CACHE_MS, now);
+        const cached = yield* store.cachedPage(key, maxAgeMs, now);
         if (Option.isSome(cached)) return { ...cached.value, url } satisfies Page;
         const page = yield* runChain("scraper", [plainFetch(url), jina(url), firecrawlScrape(url)]);
         const trimmed = { ...page, text: truncate(page.text, MAX_PAGE_CHARS) };
@@ -233,7 +234,7 @@ export class Web extends Context.Service<
 
       return Web.of({
         search: (query, limit) => search(query, limit).pipe(Effect.provideService(Store, store)),
-        fetchPage: (url) => fetchPage(url).pipe(Effect.provideService(Store, store)),
+        fetchPage: (url, options) => fetchPage(url, options?.maxAgeMs).pipe(Effect.provideService(Store, store)),
         fetchHtml,
       });
     }),

@@ -295,7 +295,18 @@ export const runIntake = Effect.fn("runIntake")(function* (input: IntakeInput) {
     return { cards: [], failures: [], skipped: [] } satisfies IntakeResult;
   }
 
-  const unique = dedupeCandidates(extraction.candidates);
+  return yield* researchCandidates(extraction.candidates, input);
+});
+
+/**
+ * Researches, assesses and saves candidates (deduped, at most MAX_CANDIDATES).
+ * A failed candidate is saved unscored and listed in `failures`.
+ */
+export const researchCandidates = Effect.fn("researchCandidates")(function* (
+  found: ReadonlyArray<Candidate>,
+  input: IntakeInput,
+) {
+  const unique = dedupeCandidates(found);
   const candidates = unique.slice(0, MAX_CANDIDATES);
   const skipped = unique.slice(MAX_CANDIDATES).map((c) => c.title);
   const failures: Array<string> = [];

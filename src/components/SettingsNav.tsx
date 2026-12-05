@@ -9,6 +9,9 @@ export function SettingsNav() {
       <Link to="/settings/providers" className="meta no-underline" activeProps={{ className: "text-foreground" }}>
         providers
       </Link>
+      <Link to="/settings/discovery" className="meta no-underline" activeProps={{ className: "text-foreground" }}>
+        discovery
+      </Link>
     </nav>
   );
 }

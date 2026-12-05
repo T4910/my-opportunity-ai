@@ -7,6 +7,9 @@ const crons = cronJobs();
 // runs only at the configured hour, once per Lagos day.
 crons.hourly("reminders", { minuteUTC: 0 }, internal.remindersWorker.tick, {});
 
+// 05:00 UTC, so new finds are researched before the 07:00 reminders.
+crons.daily("discovery", { hourUTC: 5, minuteUTC: 0 }, internal.discoveryWorker.run, {});
+
 crons.daily("prune sessions", { hourUTC: 3, minuteUTC: 15 }, internal.auth.pruneExpired, {});
 crons.daily("prune telegram updates", { hourUTC: 3, minuteUTC: 20 }, internal.telegram.pruneUpdates, { keep: 500 });
 crons.weekly("prune reminder log", { dayOfWeek: "sunday", hourUTC: 3, minuteUTC: 25 }, internal.reminders.pruneLog, {});

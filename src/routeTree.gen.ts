@@ -15,6 +15,7 @@ import { Route as ProfileRouteImport } from './routes/profile'
 import { Route as AuthCallbackRouteImport } from './routes/auth/callback'
 import { Route as OpportunitiesIndexRouteImport } from './routes/opportunities/index'
 import { Route as OpportunitiesIdRouteImport } from './routes/opportunities/$id'
+import { Route as SettingsDiscoveryRouteImport } from './routes/settings/discovery'
 import { Route as SettingsNotificationsRouteImport } from './routes/settings/notifications'
 import { Route as SettingsProvidersRouteImport } from './routes/settings/providers'
 
@@ -48,6 +49,11 @@ const OpportunitiesIdRoute = OpportunitiesIdRouteImport.update({
   path: '/opportunities/$id',
   getParentRoute: () => rootRouteImport,
 } as any)
+const SettingsDiscoveryRoute = SettingsDiscoveryRouteImport.update({
+  id: '/settings/discovery',
+  path: '/settings/discovery',
+  getParentRoute: () => rootRouteImport,
+} as any)
 const SettingsNotificationsRoute = SettingsNotificationsRouteImport.update({
   id: '/settings/notifications',
   path: '/settings/notifications',
@@ -65,6 +71,7 @@ export interface FileRoutesByFullPath {
   '/profile': typeof ProfileRoute
   '/auth/callback': typeof AuthCallbackRoute
   '/opportunities/$id': typeof OpportunitiesIdRoute
+  '/settings/discovery': typeof SettingsDiscoveryRoute
   '/settings/notifications': typeof SettingsNotificationsRoute
   '/settings/providers': typeof SettingsProvidersRoute
   '/opportunities/': typeof OpportunitiesIndexRoute
@@ -75,6 +82,7 @@ export interface FileRoutesByTo {
   '/profile': typeof ProfileRoute
   '/auth/callback': typeof AuthCallbackRoute
   '/opportunities/$id': typeof OpportunitiesIdRoute
+  '/settings/discovery': typeof SettingsDiscoveryRoute
   '/settings/notifications': typeof SettingsNotificationsRoute
   '/settings/providers': typeof SettingsProvidersRoute
   '/opportunities': typeof OpportunitiesIndexRoute
@@ -86,6 +94,7 @@ export interface FileRoutesById {
   '/profile': typeof ProfileRoute
   '/auth/callback': typeof AuthCallbackRoute
   '/opportunities/$id': typeof OpportunitiesIdRoute
+  '/settings/discovery': typeof SettingsDiscoveryRoute
   '/settings/notifications': typeof SettingsNotificationsRoute
   '/settings/providers': typeof SettingsProvidersRoute
   '/opportunities/': typeof OpportunitiesIndexRoute
@@ -98,6 +107,7 @@ export interface FileRouteTypes {
     | '/profile'
     | '/auth/callback'
     | '/opportunities/$id'
+    | '/settings/discovery'
     | '/settings/notifications'
     | '/settings/providers'
     | '/opportunities/'
@@ -108,6 +118,7 @@ export interface FileRouteTypes {
     | '/profile'
     | '/auth/callback'
     | '/opportunities/$id'
+    | '/settings/discovery'
     | '/settings/notifications'
     | '/settings/providers'
     | '/opportunities'
@@ -118,6 +129,7 @@ export interface FileRouteTypes {
     | '/profile'
     | '/auth/callback'
     | '/opportunities/$id'
+    | '/settings/discovery'
     | '/settings/notifications'
     | '/settings/providers'
     | '/opportunities/'
@@ -129,6 +141,7 @@ export interface RootRouteChildren {
   ProfileRoute: typeof ProfileRoute
   AuthCallbackRoute: typeof AuthCallbackRoute
   OpportunitiesIdRoute: typeof OpportunitiesIdRoute
+  SettingsDiscoveryRoute: typeof SettingsDiscoveryRoute
   SettingsNotificationsRoute: typeof SettingsNotificationsRoute
   SettingsProvidersRoute: typeof SettingsProvidersRoute
   OpportunitiesIndexRoute: typeof OpportunitiesIndexRoute
@@ -178,6 +191,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof OpportunitiesIdRouteImport
       parentRoute: typeof rootRouteImport
     }
+    '/settings/discovery': {
+      id: '/settings/discovery'
+      path: '/settings/discovery'
+      fullPath: '/settings/discovery'
+      preLoaderRoute: typeof SettingsDiscoveryRouteImport
+      parentRoute: typeof rootRouteImport
+    }
     '/settings/notifications': {
       id: '/settings/notifications'
       path: '/settings/notifications'
@@ -201,6 +221,7 @@ const rootRouteChildren: RootRouteChildren = {
   ProfileRoute: ProfileRoute,
   AuthCallbackRoute: AuthCallbackRoute,
   OpportunitiesIdRoute: OpportunitiesIdRoute,
+  SettingsDiscoveryRoute: SettingsDiscoveryRoute,
   SettingsNotificationsRoute: SettingsNotificationsRoute,
   SettingsProvidersRoute: SettingsProvidersRoute,
   OpportunitiesIndexRoute: OpportunitiesIndexRoute,

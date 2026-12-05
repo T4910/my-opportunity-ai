@@ -74,3 +74,11 @@ Rules:
 - When the user tells you a new fact about themselves worth keeping (a skill, a test score, an award, a job, a story), add it to memory. Do not repeat facts the profile already has.`;
 
 export const COMPACT_SYSTEM = `Summarise this conversation for your own future reference. Keep decisions, facts about the user, drafts in progress and open questions. Drop small talk. Under 250 words. Plain text.`;
+
+export const DISCOVER_SYSTEM = `You read a listing page (a job board, a scholarship roundup, a department's openings page) for a Nigerian First Class graduate and list the opportunities on it that fit their preferences.
+
+Rules:
+- Only include opportunities that match the preferences given (kinds, fields, countries, funding). When unsure, include it.
+- Skip anything whose deadline has clearly passed.
+- Copy names, URLs and deadlines exactly as written. Never invent a URL or a date. Prefer the link to the opportunity's own page.
+- isOpportunity is false if the page lists nothing relevant.`;

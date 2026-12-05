@@ -233,10 +233,24 @@ filled Markdown file as a `generated` document. The story bank is edited on
 
 ## 9. Discovery (slice 7)
 
-The user lists **watch sources** (job boards, scholarship pages). A daily cron
-fetches each through the scraper chain, extracts candidate opportunities, dedupes
-them and runs the normal pipeline on new ones that match the user's preferences.
-It is the last slice because it is the most expensive and fragile.
+The user lists **watch sources** (job boards, scholarship roundups, a lab's openings
+page) at `/settings/discovery`, at most 15. A daily cron at 05:00 UTC
+(`discoveryWorker.run`) reads each active source, oldest-checked first:
+
+1. Fetch the listing through the scraper chain with a 20-hour cache (not the
+   usual 7 days), since listings change daily.
+2. Extract candidates with `DISCOVER_SYSTEM`, which receives the compiled profile
+   and keeps only what fits the user's preferences.
+3. `pickNew` drops candidates already in the source's `seenKeys` (normalised
+   name|organisation) and those whose deadline has passed.
+4. Research the new ones with the normal pipeline (`researchCandidates`). Each
+   source contributes at most 3, and a run researches at most 6 in total. The
+   overflow stays unseen, so a later run picks it up.
+5. Send one Telegram message: a header, the ranked cards, and any problems.
+
+`seenKeys` is capped at 500, newest first. A per-source "check now" button
+schedules the same worker for one source. This is the last slice because it is
+the most expensive and fragile part.
 
 ## 10. Theme (Q36)
 

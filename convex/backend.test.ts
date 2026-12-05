@@ -397,3 +397,19 @@ describe("provider settings", () => {
     ).rejects.toThrow(/at least one/);
   });
 });
+
+describe("discovery sources", () => {
+  it("adds canonical URLs once and records checks", async () => {
+    const t = convexTest(schema, modules);
+    const sessionToken = await withSession(t);
+    const id = await t.mutation(api.discovery.add, { sessionToken, url: "https://www.jobs.example/grad/", label: "" });
+    await expect(
+      t.mutation(api.discovery.add, { sessionToken, url: "https://jobs.example/grad", label: "again" }),
+    ).rejects.toThrow(/Already/);
+    await t.mutation(internal.discovery.recordCheck, { id, checkedAt: 5, error: null, seenKeys: ["a|b"] });
+    await t.mutation(api.discovery.setActive, { sessionToken, id, active: false });
+    const [row] = await t.query(api.discovery.list, { sessionToken });
+    expect(row).toMatchObject({ url: "https://jobs.example/grad", label: "jobs.example", seen: 1, active: false });
+    expect(await t.query(internal.discovery.activeSources, {})).toEqual([]);
+  });
+});
