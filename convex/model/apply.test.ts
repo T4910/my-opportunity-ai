@@ -220,6 +220,19 @@ describe("attachments", () => {
     expect(missing).toEqual(["NYSC certificate"]);
   });
 
+  it("recognises a certificate of national service as the NYSC certificate", () => {
+    const nysc = doc("ny", "nysc");
+    expect(chooseAttachments([], ["Certificate of national service"], null).missing).toEqual(["NYSC certificate"]);
+    expect(chooseAttachments([nysc], ["Certificate of national service"], null).chosen.map((d) => d.id)).toEqual([
+      "ny",
+    ]);
+    // Every phrase kept out of the generic certificate maps to a specific kind.
+    expect(chooseAttachments([], ["Graduation certificate"], null).missing).toEqual(["degree certificate"]);
+    const either = chooseAttachments([nysc], ["Degree certificate or certificate of national service"], null);
+    expect(either).toMatchObject({ missing: [], unmatched: [] });
+    expect(either.chosen.map((d) => d.id)).toEqual(["ny"]);
+  });
+
   it("keeps a generic certificate as an alternative to a degree certificate", () => {
     const professional = doc("pro", "certificate");
     for (const requirement of [

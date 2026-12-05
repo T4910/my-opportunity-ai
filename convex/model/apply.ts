@@ -21,9 +21,9 @@ type Kind = Doc<"documents">["kind"];
 const REQUIREMENT_KINDS: ReadonlyArray<[RegExp, Kind, string]> = [
   [/\bcv\b|curriculum vitae|r[eé]sum[eé]/i, "cv", "CV"],
   [/transcript|academic record/i, "transcript", "transcript"],
-  [/degree|certificate of graduation|diploma/i, "degree", "degree certificate"],
+  [/degree|graduation|diploma/i, "degree", "degree certificate"],
   [/reference|recommendation/i, "referenceLetter", "reference letter"],
-  [/nysc|national youth service/i, "nysc", "NYSC certificate"],
+  [/nysc|national (?:youth )?service/i, "nysc", "NYSC certificate"],
   [/publication|paper|writing sample/i, "paper", "paper or writing sample"],
   [
     /ielts|toefl|\bpte\b|duolingo|\bgre\b|\bgmat\b|language (?:test|proficiency)|test (?:score|result)|(?<!degree |graduation |nysc |service )certificate/i,
@@ -33,7 +33,7 @@ const REQUIREMENT_KINDS: ReadonlyArray<[RegExp, Kind, string]> = [
 ];
 
 const SPECIFIC_CERTIFICATE =
-  /\b(?:degree|graduation|nysc|national youth service|service)\s+certificates?|certificates?\s+of\s+(?:graduation|national service)/gi;
+  /\b(?:degree|graduation|nysc|national (?:youth )?service)\s+certificates?|certificates?\s+of\s+(?:graduation|national (?:youth )?service)/gi;
 
 /** Things to upload that no vault kind covers, e.g. a passport scan. */
 const UPLOAD = /\b(?:copy|scan|proof|passport|id\b|identity|birth|letter|document|photo|portfolio|evidence)/i;
