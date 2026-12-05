@@ -179,7 +179,18 @@ describe("attachments", () => {
     );
     expect(chosen.map((d) => d.id)).toEqual(["cv-ml", "tr", "ref"]);
     // No degree certificate in the vault; a statement is not a vault document.
-    expect(missing).toEqual(["Degree certificate"]);
+    expect(missing).toEqual(["degree certificate"]);
+  });
+
+  it("flags a required CV when there is none, on any route", () => {
+    expect(chooseAttachments([], ["CV"], null).missing).toEqual(["CV"]);
+    expect(chooseAttachments([], ["Résumé (2 pages max)"], null).missing).toEqual(["CV"]);
+  });
+
+  it("checks each document a combined requirement names", () => {
+    const { chosen, missing } = chooseAttachments(docs, ["Transcript and degree certificate"], docs[0]!);
+    expect(chosen.map((d) => d.id)).toEqual(["cv-fe", "tr"]);
+    expect(missing).toEqual(["degree certificate"]);
   });
 });
 

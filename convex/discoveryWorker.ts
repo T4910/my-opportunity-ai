@@ -36,11 +36,13 @@ export const run = internalAction({
       let error: string | null = null;
       let seenKeys: Array<string> | null = null;
       try {
-        const result = await runApp(ctx, discoverFromSource(source, budget).pipe(Effect.result));
+        // Attempts are charged as research starts, so a source that fails
+        // part-way still uses up its share of the daily budget.
+        const charge = (n: number) => void (attempted += n);
+        const result = await runApp(ctx, discoverFromSource(source, budget, charge).pipe(Effect.result));
         if (result._tag === "Success") {
           cards.push(...result.success.cards);
           problems.push(...result.success.failures);
-          attempted += result.success.attempted;
           remaining += result.success.remaining;
           seenKeys = result.success.seenKeys;
         } else {

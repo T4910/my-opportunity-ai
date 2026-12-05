@@ -6,6 +6,7 @@ import { ConvexError, v } from "convex/values";
 import { internalMutation, internalQuery, type MutationCtx } from "./_generated/server";
 import { internal } from "./_generated/api";
 import type { Id } from "./_generated/dataModel";
+import { STALE_RUN_MS } from "./runs";
 import { ownerMutation, ownerQuery } from "./lib/owner";
 import { compileProfile } from "./model/profile";
 import { placeholderValues } from "./model/placeholders";
@@ -66,9 +67,6 @@ export const documentFile = internalQuery({
     return doc ? { storageId: doc.storageId, fileName: doc.fileName, mimeType: doc.mimeType } : null;
   },
 });
-
-/** A preparation takes a minute or two; one "running" this long is dead. */
-export const STALE_RUN_MS = 15 * 60 * 1000;
 
 const EARLY_STATUSES = new Set(["captured", "researched", "assessed"]);
 

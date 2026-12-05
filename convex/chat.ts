@@ -17,6 +17,9 @@ import { loadProfile } from "./vault";
 const MAX_MESSAGE_CHARS = 8_000;
 const TITLE_CHARS = 60;
 const MESSAGES_SHOWN = 100;
+/** A reply takes well under a minute; one still pending after this has a dead worker. */
+export const STALE_REPLY_MS = 10 * 60 * 1000;
+const STALE_REPLY_ERROR = "No reply (the worker stopped); send your message again";
 
 type Channel = Doc<"chatThreads">["channel"];
 
@@ -97,6 +100,21 @@ export const finishReply = internalMutation({
     await ctx.db.patch(messageId, { ...reply, pending: false });
     await ctx.db.patch(message.threadId, { updatedAt: Date.now() });
     return null;
+  },
+});
+
+/** Closes replies whose worker died. Runs every few minutes from crons.ts. */
+export const closeStaleReplies = internalMutation({
+  args: {},
+  handler: async (ctx) => {
+    const now = Date.now();
+    const pending = await ctx.db
+      .query("chatMessages")
+      .withIndex("by_pending", (q) => q.eq("pending", true))
+      .collect();
+    const stale = pending.filter((m) => now - m._creationTime >= STALE_REPLY_MS);
+    for (const m of stale) await ctx.db.patch(m._id, { pending: false, error: STALE_REPLY_ERROR });
+    return stale.length;
   },
 });
 
@@ -182,8 +200,12 @@ async function enqueueMessage(
       .withIndex("by_thread", (q) => q.eq("threadId", existingId))
       .order("desc")
       .first();
-    const busy = last?.pending === true;
-    if (busy) throw new ConvexError({ code: "BUSY" as const, message: "Wait for the reply to the last message" });
+    if (last?.pending) {
+      if (Date.now() - last._creationTime < STALE_REPLY_MS)
+        throw new ConvexError({ code: "BUSY" as const, message: "Wait for the reply to the last message" });
+      // The worker died without closing its reply; close it so the thread moves on.
+      await ctx.db.patch(last._id, { pending: false, error: STALE_REPLY_ERROR });
+    }
   } else {
     threadId = await createThread(ctx, input.channel, text);
   }

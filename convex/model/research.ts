@@ -147,22 +147,36 @@ export function dedupeCandidates<C extends { title: string; organization: string
 
 export type ReportField = "summary" | "location" | "funding" | "requiredDocuments" | "applyMethod";
 
-const tokens = (value: string) => (value.toLowerCase().match(/[a-z0-9]{4,}/g) ?? []).filter((t) => t !== "with");
+/** Short words that carry no claim. Negations are kept: "no tuition fees" must not match "tuition fees". */
+const STOPWORDS = new Set(
+  "a an and are as at be by for from in is it of on or the this that to with will per".split(" "),
+);
 
-/** Most of the value's words appear in the fetched pages. */
-function supported(value: string, corpus: string): boolean {
-  const words = tokens(value);
-  if (words.length === 0) return true;
-  return words.filter((w) => corpus.includes(w)).length / words.length >= 0.6;
-}
+/** Lowercased words, with a trailing plural "s" dropped so "fees" matches "fee". */
+const words = (value: string) =>
+  (value.toLowerCase().match(/[a-z0-9]+/g) ?? [])
+    .filter((w) => !STOPWORDS.has(w))
+    .map((w) => (w.length > 3 && w.endsWith("s") ? w.slice(0, -1) : w));
+
+const squash = (value: string) => value.toLowerCase().replace(/\s+/g, " ").trim();
+
+/** At least this many characters of a page must be quoted to count as evidence. */
+const MIN_QUOTE_CHARS = 12;
+/** A paraphrased summary needs this share of its words in the quoted evidence. */
+const SUMMARY_COVERAGE = 0.6;
 
 /**
- * Report fields outside `facts` that no fetched page backs up. With no pages
- * every filled field is unverified; the summary is a paraphrase, so it counts
- * as verified whenever pages were read.
+ * Report fields outside `facts` that no fetched page backs up. A field is
+ * verified only when the report quotes a fetched page for it, the quote is
+ * really on that page, and the quote contains the field's words (all of them,
+ * or most of them for the paraphrased summary). The apply method is checked
+ * directly: the email or URL must appear on, or be, a fetched page.
  */
 export function unverifiedFields(
-  report: Pick<ResearchReport, "summary" | "location" | "funding" | "requiredDocuments" | "applyEmail" | "applyUrl">,
+  report: Pick<
+    ResearchReport,
+    "summary" | "location" | "funding" | "requiredDocuments" | "applyEmail" | "applyUrl" | "evidence"
+  >,
   pages: ReadonlyArray<{ url: string; text: string }>,
 ): Array<ReportField> {
   const filled: Record<ReportField, boolean> = {
@@ -174,18 +188,38 @@ export function unverifiedFields(
   };
   const all = (Object.keys(filled) as Array<ReportField>).filter((f) => filled[f]);
   if (pages.length === 0) return all;
-  const corpus = pages.map((p) => p.text.toLowerCase()).join("\n");
-  const pageUrls = new Set(pages.map((p) => canonicalUrl(p.url) ?? p.url));
+
+  const pageText = new Map<string, string>();
+  for (const page of pages) pageText.set(canonicalUrl(page.url) ?? page.url, squash(page.text));
+  // Words of the quotes that really appear on the page they cite, per field.
+  const quoted = new Map<ReportField, Set<string>>();
+  for (const item of report.evidence) {
+    const text = pageText.get(canonicalUrl(item.sourceUrl) ?? item.sourceUrl);
+    const quote = squash(item.quote);
+    if (!text || quote.length < MIN_QUOTE_CHARS || !text.includes(quote)) continue;
+    const set = quoted.get(item.field) ?? new Set<string>();
+    for (const w of words(quote)) set.add(w);
+    quoted.set(item.field, set);
+  }
+  const covered = (field: ReportField, value: string, share = 1) => {
+    const have = quoted.get(field);
+    const need = words(value);
+    if (!have || need.length === 0) return false;
+    return need.filter((w) => have.has(w)).length / need.length >= share;
+  };
+
+  const corpus = [...pageText.values()].join("\n");
+  const pageUrls = new Set(pageText.keys());
   const applyOk =
     (report.applyEmail === null || corpus.includes(report.applyEmail.toLowerCase())) &&
     (report.applyUrl === null ||
       pageUrls.has(canonicalUrl(report.applyUrl) ?? report.applyUrl) ||
       corpus.includes(report.applyUrl.toLowerCase()));
   const ok: Record<ReportField, boolean> = {
-    summary: true,
-    location: supported(report.location, corpus),
-    funding: supported(report.funding, corpus),
-    requiredDocuments: report.requiredDocuments.every((d) => supported(d, corpus)),
+    summary: covered("summary", report.summary, SUMMARY_COVERAGE),
+    location: covered("location", report.location),
+    funding: covered("funding", report.funding),
+    requiredDocuments: report.requiredDocuments.every((d) => covered("requiredDocuments", d)),
     applyMethod: applyOk,
   };
   return all.filter((f) => !ok[f]);

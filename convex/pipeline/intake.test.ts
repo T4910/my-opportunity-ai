@@ -68,6 +68,7 @@ const researchReply = {
   applyMethod: "portal",
   applyEmail: null,
   applyUrl: "https://apply.ed.ac.uk",
+  evidence: [],
   isOpen: true,
 };
 

@@ -7,9 +7,41 @@ import { requiredEnv } from "../lib/env";
 import type { OutgoingMessage } from "../model/telegram";
 import { truncate } from "../model/text";
 import { NotifyError } from "./errors";
-import { Redactor } from "./Redactor";
+import { Redactor, redactHtml } from "./Redactor";
 
 export const TELEGRAM_MAX_CHARS = 4096;
+
+/**
+ * Reads a response body, stopping as soon as it passes `maxBytes`. Size
+ * metadata is optional, so the bytes themselves are counted.
+ */
+export async function readCapped(response: Response, maxBytes: number, tooBig: () => Error): Promise<Uint8Array> {
+  const reader = response.body?.getReader();
+  if (!reader) {
+    const bytes = new Uint8Array(await response.arrayBuffer());
+    if (bytes.byteLength > maxBytes) throw tooBig();
+    return bytes;
+  }
+  const chunks: Array<Uint8Array> = [];
+  let total = 0;
+  for (;;) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    total += value.byteLength;
+    if (total > maxBytes) {
+      await reader.cancel();
+      throw tooBig();
+    }
+    chunks.push(value);
+  }
+  const bytes = new Uint8Array(total);
+  let offset = 0;
+  for (const chunk of chunks) {
+    bytes.set(chunk, offset);
+    offset += chunk.byteLength;
+  }
+  return bytes;
+}
 
 export type DownloadedFile = { base64: string; mimeType: string; bytes: Uint8Array };
 
@@ -39,7 +71,7 @@ export class Notifier extends Context.Service<
       /** The Telegram boundary: message and button text are redacted before sending. */
       const redacted = (message: OutgoingMessage) =>
         Effect.gen(function* () {
-          const text = yield* redactor.redact(message.text);
+          const text = yield* redactHtml(message.text).pipe(Effect.provideService(Redactor, redactor));
           const buttons = yield* Effect.forEach(message.buttons, (row) =>
             Effect.forEach(row, (b) => Effect.map(redactor.redact(b.text), (t) => ({ ...b, text: t }))),
           );
@@ -98,7 +130,7 @@ export class Notifier extends Context.Service<
               if (!response.ok) throw new Error(`HTTP ${response.status}`);
               const length = Number(response.headers.get("content-length") ?? 0);
               if (length > maxBytes) throw tooBig(maxBytes);
-              const bytes = new Uint8Array(await response.arrayBuffer());
+              const bytes = await readCapped(response, maxBytes, () => tooBig(maxBytes));
               const ext = file.file_path.split(".").pop()?.toLowerCase();
               const mimeType = ext === "png" ? "image/png" : ext === "webp" ? "image/webp" : "image/jpeg";
               let binary = "";

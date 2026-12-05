@@ -376,7 +376,10 @@ export const prepareApplication = Effect.fn("prepareApplication")(function* (id:
     }
   }
   // Every route needs the documents, so missing ones are flagged for all of them.
-  const missingFlags = missing.map((m) => `"${m}" is required but isn't in your vault; upload it on /profile`);
+  // The email route already says when there is no CV to attach.
+  const missingFlags = missing
+    .filter((m) => !(route === "email" && m === "CV"))
+    .map((m) => `${m} is required but isn't in your vault; upload it on /profile`);
   prepared = { ...prepared, flags: [...prepared.flags, ...missingFlags] };
   if (prepared.draft) prepared = { ...prepared, draft: { ...prepared.draft, flags: prepared.flags } };
   yield* repo.save(id, prepared);

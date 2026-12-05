@@ -15,6 +15,7 @@ Rules:
 - Every fact must give sourceUrl: the URL of the fetched page you read it on. If a fact comes only from the user's message, sourceUrl is null.
 - deadlineIso must be for the current or next application cycle. If pages show only a past cycle, set deadlineIso null and say so in deadlineText.
 - officialUrl must be one of the fetched page URLs and must belong to the organisation running the opportunity, not an aggregator or social network.
+- For summary, location, funding and requiredDocuments, add evidence: an exact quote copied word for word from a fetched page, with that page's URL. Fields without a real quote are shown to the user as unverified.
 - List requirements as facts with labels starting "Eligibility:", "Requirement:" or "Document:".
 - Prefer short, specific values over marketing text.`;
 

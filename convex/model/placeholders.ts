@@ -60,9 +60,12 @@ export function isSensitivePlaceholder(name: string): boolean {
 
 const escapeRegExp = (value: string) => value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 
+/** Between the digits of a written phone number: up to three spaces, dashes, dots, slashes, brackets etc. */
+const PHONE_GAP = "[^A-Za-z0-9\\n]{0,3}";
+
 /**
  * A pattern for one stored value. Phone numbers match however they are
- * written: any separators, and `+234…` or `0…` for Nigerian numbers.
+ * written: any separators, and `+234…`, `+234 (0)…` or `0…` for Nigerian numbers.
  */
 function valuePattern(name: string, value: string): RegExp | null {
   const trimmed = value.trim();
@@ -70,18 +73,54 @@ function valuePattern(name: string, value: string): RegExp | null {
   if (name.endsWith("phone")) {
     const digits = trimmed.replace(/\D/g, "");
     if (digits.length < 7) return null;
+    const local = digits.startsWith("234") ? digits.slice(3) : digits.startsWith("0") ? digits.slice(1) : null;
     const variants = new Set([digits]);
-    if (digits.startsWith("234")) variants.add(`0${digits.slice(3)}`);
-    if (digits.startsWith("0")) variants.add(`234${digits.slice(1)}`);
-    const spelled = [...variants].map((d) => d.split("").join("[\\s\\-().]*"));
-    return new RegExp(`\\(?\\+?(?:${spelled.join("|")})`, "g");
+    if (local) for (const prefix of ["0", "234", "2340"]) variants.add(prefix + local);
+    const spelled = [...variants].map((d) => d.split("").join(PHONE_GAP));
+    return new RegExp(`(?<!\\d)\\(?\\+?(?:${spelled.join("|")})(?!\\d)`, "g");
   }
   return new RegExp(escapeRegExp(trimmed), "gi");
 }
 
+/**
+ * Numbers that look like phone numbers once their separators are ignored but
+ * are not: dates, times, year ranges, decimals and amounts with thousands
+ * separators. They are set aside before the unknown-phone check.
+ */
+const NOT_PHONES = new RegExp(
+  [
+    String.raw`(?<!\d)\d{4}[-/.]\d{1,2}[-/.]\d{1,2}(?!\d)`, // 2027-03-01
+    String.raw`(?<!\d)\d{1,2}[-/.]\d{1,2}[-/.]\d{2,4}(?!\d)`, // 01/03/2027
+    String.raw`(?<!\d)\d{1,2}:\d{2}(?::\d{2})?(?!\d)`, // 23:59
+    String.raw`(?<!\d)(?:19|20)\d{2}\s*[-–—/]\s*(?:19|20)?\d{2}(?!\d)`, // 2022-2026, 2026/27
+    String.raw`(?<![\d.])\d{1,3}\.\d{1,2}(?![\d.])`, // 4.50
+    String.raw`(?<!\d)\d{1,3}(?:,\d{3})+(?:\.\d+)?(?!\d)`, // 1,500,000
+  ].join("|"),
+  "g",
+);
+
 /** Phone-like runs of 10+ digits not already known, e.g. a number typed into the chat. */
-const UNKNOWN_PHONE = /(?<![\w/=.-])\+?\d(?:[\s\-().]*\d){9,14}(?![\w/-])/g;
+const UNKNOWN_PHONE = /(?<![\w/=.-])\+?\d(?:[\s\-()./]*\d){9,14}(?![\w/-])/g;
 export const REDACTED_PHONE = "[phone number removed]";
+
+const MARK = "\uE000";
+const SLOT_BASE = 0xe100;
+const MAX_SLOTS = 0xf8ff - SLOT_BASE;
+const HELD = /\uE000([\uE100-\uF8FF])/g;
+
+/** Masks unknown phone numbers, leaving dates, times, ranges and amounts as they are. */
+function maskUnknownPhones(text: string): string {
+  const kept: Array<string> = [];
+  // A private-use marker plus one private-use slot character holds each
+  // set-aside number; neither contains a digit.
+  const held = text.replace(NOT_PHONES, (match) =>
+    kept.length < MAX_SLOTS ? `${MARK}${String.fromCharCode(SLOT_BASE + kept.push(match) - 1)}` : match,
+  );
+  const masked = held.replace(UNKNOWN_PHONE, (match) =>
+    match.replace(/\D/g, "").length >= 10 ? REDACTED_PHONE : match,
+  );
+  return masked.replace(HELD, (_, slot: string) => kept[slot.charCodeAt(0) - SLOT_BASE] ?? "");
+}
 
 /**
  * Defence in depth at the model and Telegram boundaries: swaps stored
@@ -95,5 +134,5 @@ export function redactSensitive(text: string, values: Record<string, string>): s
     const pattern = valuePattern(name, value);
     if (pattern) out = out.replace(pattern, `{{${name}}}`);
   }
-  return out.replace(UNKNOWN_PHONE, (match) => (match.replace(/\D/g, "").length >= 10 ? REDACTED_PHONE : match));
+  return maskUnknownPhones(out);
 }

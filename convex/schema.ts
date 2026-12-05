@@ -403,7 +403,9 @@ export default defineSchema({
     error: v.union(v.string(), v.null()),
     /** Writing-check findings left after rewriting (see model/unslop.ts). */
     flags: v.optional(v.array(v.string())),
-  }).index("by_thread", ["threadId"]),
+  })
+    .index("by_thread", ["threadId"])
+    .index("by_pending", ["pending"]),
 
   memorySuggestions: defineTable({
     threadId: v.union(v.id("chatThreads"), v.null()),

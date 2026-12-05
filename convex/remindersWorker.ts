@@ -1,5 +1,6 @@
 "use node";
 
+import { ConvexError } from "convex/values";
 import { Effect } from "effect";
 import { internalAction } from "./_generated/server";
 import { internal } from "./_generated/api";
@@ -55,5 +56,13 @@ export const tick = internalAction({
 /** "Send now" on the settings page: runs today's reminders and the digest immediately. */
 export const sendNow = ownerAction({
   args: {},
-  handler: async (ctx): Promise<Delivery> => runDaily(ctx, true),
+  handler: async (ctx): Promise<Delivery> => {
+    // The cron stays quiet without a chat id; a button press says why nothing came.
+    if (!Number.isFinite(Number(optionalEnv("TELEGRAM_OWNER_CHAT_ID") ?? NaN)))
+      throw new ConvexError({
+        code: "NOT_CONFIGURED" as const,
+        message: "TELEGRAM_OWNER_CHAT_ID isn't set on the Convex deployment, so there is nowhere to send reminders",
+      });
+    return runDaily(ctx, true);
+  },
 });

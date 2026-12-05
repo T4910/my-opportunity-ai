@@ -2,14 +2,23 @@ import { Effect, Layer } from "effect";
 import { describe, expect, it } from "vite-plus/test";
 import { REDACTED_PHONE, redactSensitive } from "../model/placeholders";
 import { Llm, LlmClient, type LlmRequest } from "./Llm";
-import { Redactor } from "./Redactor";
+import { readCapped } from "./Notifier";
+import { Redactor, redactHtml } from "./Redactor";
 import { Store } from "./Store";
 
 const VALUES = { phone: "+2348012345678", passport_number: "A12345678", address: "12 Allen Avenue, Ikeja" };
 
 describe("redactSensitive", () => {
   it("matches stored phone numbers however they are written", () => {
-    for (const written of ["+234 801 234 5678", "08012345678", "0801-234-5678", "(+234) 8012345678"]) {
+    for (const written of [
+      "+234 801 234 5678",
+      "08012345678",
+      "0801-234-5678",
+      "(+234) 8012345678",
+      "0801/234/5678",
+      "+234 (0) 801 234 5678",
+      "234.801.234.5678",
+    ]) {
       expect(redactSensitive(`call ${written} today`, VALUES)).toBe("call {{phone}} today");
     }
   });
@@ -18,6 +27,20 @@ describe("redactSensitive", () => {
     expect(redactSensitive("my new line is +44 7700 900123", VALUES)).toBe(`my new line is ${REDACTED_PHONE}`);
     const safe = "Deadline 2027-03-01, cohort of 2026, see https://x.org/jobs/12345678901";
     expect(redactSensitive(safe, VALUES)).toBe(safe);
+  });
+
+  it("keeps dates, times, grades, year ranges and amounts intact", () => {
+    for (const safe of [
+      "Deadline 2027-03-01 23:59 UTC",
+      "GPA 4.50 (2022-2026)",
+      "Stipend ₦1,500,000,000 per year",
+      "Interview 01/03/2027 at 09:30, cohort 2026/27",
+    ]) {
+      expect(redactSensitive(safe, VALUES)).toBe(safe);
+    }
+    expect(redactSensitive("Deadline 2027-03-01; call 0703 555 1234 5", VALUES)).toBe(
+      `Deadline 2027-03-01; call ${REDACTED_PHONE}`,
+    );
   });
 
   it("matches other values case-insensitively", () => {
@@ -58,5 +81,22 @@ describe("the model boundary", () => {
     expect(sent).toContain("{{address}}");
     expect(sent).toContain("{{phone}}");
     expect(sent).toContain("{{passport_number}}");
+  });
+});
+
+describe("the Telegram boundary", () => {
+  it("redacts values inside escaped HTML and keeps the markup", async () => {
+    const html = "<b>Address:</b> 12 A &amp; B Road &lt;home&gt; — call 0801 234 5678";
+    const out = await Effect.runPromise(
+      redactHtml(html).pipe(Effect.provide(Redactor.fromValues({ address: "12 A & B Road", phone: "+2348012345678" }))),
+    );
+    expect(out).toBe("<b>Address:</b> {{address}} &lt;home&gt; — call {{phone}}");
+  });
+
+  it("refuses downloads past the byte limit even without size headers", async () => {
+    const tooBig = () => new Error("too big");
+    const body = (n: number) => new Response(new Uint8Array(n));
+    await expect(readCapped(body(11), 10, tooBig)).rejects.toThrow("too big");
+    expect((await readCapped(body(10), 10, tooBig)).byteLength).toBe(10);
   });
 });

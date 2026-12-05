@@ -4,9 +4,10 @@
  * suggestions the user confirms, and compaction of long threads.
  *
  * Sensitive values never reach the model: the compiled profile leaves them
- * out, and user messages pass through `redactSensitive` before prompting.
+ * out, user messages pass through `redactSensitive` before prompting, and the
+ * Llm boundary redacts every request again.
  */
-import { Context, Effect, Layer } from "effect";
+import { Cause, Context, Effect, Layer } from "effect";
 import type { Id } from "../_generated/dataModel";
 import { internal } from "../_generated/api";
 import type { ActionCtx } from "../_generated/server";
@@ -122,6 +123,11 @@ const linkedPage = Effect.fn("linkedPage")(function* (text: string) {
     : `<linked_page url="${url}">(could not be fetched)</linked_page>`;
 });
 
+function causeMessage(cause: Cause.Cause<unknown>): string {
+  const error = Cause.squash(cause);
+  return error instanceof Error ? error.message : String(error);
+}
+
 export type ChatResult = {
   content: string;
   flags: Array<string>;
@@ -160,9 +166,11 @@ export const replyInThread = Effect.fn("replyInThread")(function* (
     return { content: polished.text, flags: polished.flags, suggestions } satisfies ChatResult;
   });
 
+  // tapCause, not tapError: a defect must also close the reply, or the thread
+  // would refuse new messages until the stale-reply sweep runs.
   return yield* work.pipe(
-    Effect.tapError((error) =>
-      repo.finishReply(messageId, { content: "", flags: [], error: error.message }).pipe(Effect.ignore),
+    Effect.tapCause((cause) =>
+      repo.finishReply(messageId, { content: "", flags: [], error: causeMessage(cause) }).pipe(Effect.ignore),
     ),
   );
 });

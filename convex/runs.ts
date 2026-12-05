@@ -92,3 +92,37 @@ export const get = ownerQuery({
     };
   },
 });
+
+/** Work that takes a minute or two; a run still open after this has a dead worker. */
+export const STALE_RUN_MS = 15 * 60 * 1000;
+const RUN_KINDS = ["intake", "reminders", "discovery", "draft", "ingestSource", "chat"] as const;
+
+/**
+ * Closes runs whose worker died (timeout, crash, deploy) without finishing
+ * them, so nothing waits on them forever. Runs every few minutes from crons.ts.
+ */
+export const closeStale = internalMutation({
+  args: {},
+  handler: async (ctx) => {
+    const now = Date.now();
+    let closed = 0;
+    for (const kind of RUN_KINDS) {
+      for (const status of ["queued", "running"] as const) {
+        const open = await ctx.db
+          .query("runs")
+          .withIndex("by_kind_status", (q) => q.eq("kind", kind).eq("status", status))
+          .collect();
+        for (const run of open) {
+          if (now - (run.startedAt ?? run._creationTime) < STALE_RUN_MS) continue;
+          await ctx.db.patch(run._id, {
+            status: "failed",
+            error: "Stopped without finishing; try again",
+            finishedAt: now,
+          });
+          closed++;
+        }
+      }
+    }
+    return closed;
+  },
+});

@@ -70,8 +70,14 @@ reasons for them. Terms in **bold** are defined in [GLOSSARY.md](./GLOSSARY.md).
    rewritten to `unverified` in code. A deadline that only appears in the user's
    own input (e.g. an Instagram post) is `unverified` and carries ⚠️. The other
    report fields (summary, location, funding, required documents, how to apply) get
-   provenance too. `unverifiedFields` lists those no fetched page backs up; they
-   show ⚠ on the page and are marked "(unverified)" in drafting prompts.
+   provenance too. For each of the first four the report must give `evidence`: an
+   exact quote and the fetched page it came from. A field counts as verified only
+   when the quote really is on that page and contains the field's words: all of
+   them for location, funding and each document, 60% for the paraphrased summary.
+   Negations count ("no tuition fees" is not backed by "tuition fees apply"). The
+   apply method is checked directly: its email or URL must be on, or be, a
+   fetched page. `unverifiedFields` lists the rest; they show ⚠ on the page and
+   are marked "(unverified)" in drafting prompts.
 6. **Assess** (`extract` chain). The LLM compares the report with the compiled
    profile and returns a requirements checklist (hard/soft × met/unmet/unknown), a
    0–100 score and "why it isn't 100" reasons (Q8). Code clamps the score: an
@@ -185,7 +191,9 @@ draft or answers, since those hold filled-in sensitive values.
 Sensitive values reach models only as `{{placeholders}}`. Flags never quote an
 answer, since it may hold a filled-in value. An answer that isn't one of a
 question's choices stays on the sheet but is left out of the pre-fill link.
-Documents the opportunity requires but the vault lacks are flagged on every route.
+Documents the opportunity requires but the vault lacks are flagged on every route,
+the CV included. A combined requirement ("transcript and degree certificate") is
+checked document by document.
 
 ### Redaction boundaries
 
@@ -195,11 +203,26 @@ Two services redact everything that leaves the app, so no pipeline can forget
 - **`Llm`** redacts the system prompt and every text part of every message before
   any provider call. That covers intake text, fetched pages, linked sources,
   discovery listings, chat history and summaries.
-- **`Notifier`** redacts message and button text before Telegram.
+- **`Notifier`** redacts message and button text before Telegram. Messages are
+  HTML with values already escaped (`A & B` → `A &amp; B`), so each text node is
+  unescaped, redacted and escaped again; tags pass through.
 
 `redactSensitive` swaps stored values back to their placeholders. Phone numbers
-match however they are written (separators, `+234…` or `0…`). Any other phone-like
-run of 10+ digits becomes "[phone number removed]".
+match however they are written (up to three separators of any kind between
+digits, `+234…`, `+234 (0)…` or `0…`). Any other phone-like run of 10+ digits
+becomes "[phone number removed]", except dates, times, year ranges, decimals and
+amounts with thousands separators, which are set aside first.
+
+### Stuck work
+
+A worker can die (timeout, crash, deploy) without closing what it started. Every
+five minutes `runs.closeStale` fails runs open for over 15 minutes, and
+`chat.closeStaleReplies` closes chat replies pending for over 10. Sending to a
+thread whose reply is stale also closes it on the spot. Workers catch defects as
+well as typed failures, so these sweeps only cover real deaths. Discovery
+charges its daily budget as research starts, so a source that fails part-way
+still uses its share. Telegram downloads count the bytes as they arrive and stop
+at the limit, whatever the size headers say.
 
 `/opportunities/:id?go=apply` redirects:
 

@@ -72,6 +72,7 @@ const report = (overrides: Partial<ResearchReport> = {}): ResearchReport => ({
   applyMethod: "portal",
   applyEmail: null,
   applyUrl: null,
+  evidence: [],
   isOpen: true,
   ...overrides,
 });
@@ -152,28 +153,56 @@ describe("provider failures", () => {
 });
 
 describe("report provenance", () => {
-  const report = {
-    summary: "A funded MSc.",
+  const PAGE = "https://apply.ed.ac.uk";
+  const base = {
+    summary: "A funded MSc in Edinburgh.",
     location: "Edinburgh, UK",
     funding: "Fully funded tuition and stipend",
     requiredDocuments: ["Transcript"],
     applyEmail: null,
-    applyUrl: "https://apply.ed.ac.uk",
+    applyUrl: PAGE,
+    evidence: [] as ResearchReport["evidence"],
   };
 
   it("marks every filled field unverified when no page was read", () => {
-    expect(unverifiedFields(report, [])).toEqual([
-      "summary",
-      "location",
-      "funding",
-      "requiredDocuments",
-      "applyMethod",
-    ]);
+    expect(unverifiedFields(base, [])).toEqual(["summary", "location", "funding", "requiredDocuments", "applyMethod"]);
   });
 
-  it("checks fields against the fetched pages", () => {
-    const pages = [{ url: "https://apply.ed.ac.uk", text: "Study in Edinburgh, UK. Upload your transcript." }];
+  it("verifies only fields whose quote is on the cited page and contains their words", () => {
+    const pages = [
+      { url: PAGE, text: "This funded MSc is taught in Edinburgh, UK.\nApplicants must upload a transcript." },
+    ];
+    const report = {
+      ...base,
+      evidence: [
+        { field: "summary", sourceUrl: PAGE, quote: "This funded MSc is taught in Edinburgh" },
+        { field: "location", sourceUrl: `${PAGE}/`, quote: "taught in  Edinburgh, UK" },
+        { field: "requiredDocuments", sourceUrl: PAGE, quote: "must upload a transcript" },
+        // Not on the page, so it backs nothing.
+        { field: "funding", sourceUrl: PAGE, quote: "Fully funded tuition and stipend" },
+      ] as ResearchReport["evidence"],
+    };
     expect(unverifiedFields(report, pages)).toEqual(["funding"]);
+  });
+
+  it("does not verify claims the quotes contradict or leave out", () => {
+    const page = { url: PAGE, text: "Tuition fees apply. The programme is based in Toronto, Canada. Submit a CV." };
+    const report = {
+      ...base,
+      summary: "A Harvard scholarship covering everything.",
+      location: "UK",
+      funding: "No tuition fees",
+      requiredDocuments: ["CV", "ID"],
+      evidence: [
+        { field: "summary", sourceUrl: PAGE, quote: "The programme is based in Toronto, Canada." },
+        { field: "location", sourceUrl: PAGE, quote: "The programme is based in Toronto, Canada." },
+        { field: "funding", sourceUrl: PAGE, quote: "Tuition fees apply." },
+        { field: "requiredDocuments", sourceUrl: PAGE, quote: "Submit a CV." },
+        // A quote from a page that was never fetched.
+        { field: "location", sourceUrl: "https://elsewhere.example", quote: "based in the UK" },
+      ] as ResearchReport["evidence"],
+    };
+    expect(unverifiedFields(report, [page])).toEqual(["summary", "location", "funding", "requiredDocuments"]);
   });
 });
 

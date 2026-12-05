@@ -1,12 +1,13 @@
 "use node";
 
 import { v } from "convex/values";
-import { Effect } from "effect";
+import { Cause, Effect } from "effect";
 import { internalAction } from "./_generated/server";
 import { internal } from "./_generated/api";
 import type { Id } from "./_generated/dataModel";
 import { ownerAction } from "./lib/owner";
 import { formatChatReply } from "./model/telegram";
+import { escapeHtml } from "./model/text";
 import { compactThread, replyInThread } from "./pipeline/chat";
 import { Notifier } from "./services/Notifier";
 import { runApp } from "./services/runtime";
@@ -29,7 +30,12 @@ export const reply = internalAction({
       ctx,
       replyInThread(threadId, messageId).pipe(
         Effect.flatMap((result) => sendAll(telegramChatId, formatChatReply(result))),
-        Effect.catch((error) => sendAll(telegramChatId, [{ text: `❌ No reply: ${error.message}`, buttons: [] }])),
+        // The pipeline has already recorded the failure on the message; this tells Telegram.
+        Effect.catchCause((cause) => {
+          const error = Cause.squash(cause);
+          const reason = error instanceof Error ? error.message : String(error);
+          return sendAll(telegramChatId, [{ text: `❌ No reply: ${escapeHtml(reason)}`, buttons: [] }]);
+        }),
       ),
     );
   },

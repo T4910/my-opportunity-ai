@@ -145,3 +145,21 @@ describe("compactThread", () => {
     expect(done).toBe(false);
   });
 });
+
+describe("replyInThread failures", () => {
+  it("closes the pending reply even when the work dies with a defect", async () => {
+    const repo = memoryRepo([message(1, "user", "hello")]);
+    const dying = Layer.succeed(
+      Llm,
+      Llm.of({
+        text: () => Effect.die(new Error("worker blew up")),
+        structured: () => Effect.die(new Error("worker blew up")),
+      } as unknown as Llm["Service"]),
+    );
+    const exit = await Effect.runPromiseExit(
+      replyInThread(THREAD, PENDING).pipe(Effect.provide(Layer.mergeAll(repo.layer, dying, Web.fixtures({}).layer))),
+    );
+    expect(exit._tag).toBe("Failure");
+    expect(repo.state.replies).toEqual([{ id: PENDING, content: "", flags: [], error: "worker blew up" }]);
+  });
+});

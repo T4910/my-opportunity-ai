@@ -74,6 +74,13 @@ export const ResearchReport = Schema.Struct({
   applyMethod: Schema.Literals(["email", "googleForm", "portal", "unknown"]),
   applyEmail: nullableString("Email to apply to, if the method is email"),
   applyUrl: nullableString("Application form or portal URL"),
+  evidence: Schema.Array(
+    Schema.Struct({
+      field: Schema.Literals(["summary", "location", "funding", "requiredDocuments"]),
+      sourceUrl: s("URL of the fetched page the quote is from"),
+      quote: s("Exact words copied from that page that support the field"),
+    }),
+  ).annotate({ description: "Quotes from fetched pages backing summary, location, funding and required documents" }),
   isOpen: Schema.NullOr(Schema.Boolean).annotate({
     description: "Whether applications appear open now; null if unclear",
   }),

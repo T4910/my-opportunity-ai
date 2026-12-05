@@ -115,3 +115,20 @@ export function parseDeadline(iso: string | null): number | null {
 export function escapeHtml(text: string): string {
   return text.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
 }
+
+export function unescapeHtml(text: string): string {
+  return text
+    .replace(/&lt;/g, "<")
+    .replace(/&gt;/g, ">")
+    .replace(/&quot;/g, '"')
+    .replace(/&#39;/g, "'")
+    .replace(/&amp;/g, "&");
+}
+
+/** Telegram HTML split into tags and the text between them. */
+export function splitHtml(html: string): Array<{ tag: boolean; value: string }> {
+  return html
+    .split(/(<[^>]*>)/)
+    .filter((part) => part !== "")
+    .map((value) => ({ tag: value.startsWith("<") && value.endsWith(">"), value }));
+}

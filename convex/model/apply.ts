@@ -16,17 +16,23 @@ export function chooseCv(documents: ReadonlyArray<DocRef>, suggestedTrack: strin
   return (track ? cvs.find((d) => d.track === track) : undefined) ?? cvs[0] ?? null;
 }
 
-const REQUIREMENT_KINDS: ReadonlyArray<[RegExp, Doc<"documents">["kind"]]> = [
-  [/transcript|academic record/i, "transcript"],
-  [/degree|certificate of graduation|diploma/i, "degree"],
-  [/reference|recommendation/i, "referenceLetter"],
-  [/nysc|national youth service/i, "nysc"],
-  [/publication|paper|writing sample/i, "paper"],
+type Kind = Doc<"documents">["kind"];
+
+const REQUIREMENT_KINDS: ReadonlyArray<[RegExp, Kind, string]> = [
+  [/\bcv\b|curriculum vitae|r[eé]sum[eé]/i, "cv", "CV"],
+  [/transcript|academic record/i, "transcript", "transcript"],
+  [/degree|certificate of graduation|diploma/i, "degree", "degree certificate"],
+  [/reference|recommendation/i, "referenceLetter", "reference letter"],
+  [/nysc|national youth service/i, "nysc", "NYSC certificate"],
+  [/publication|paper|writing sample/i, "paper", "paper or writing sample"],
 ];
 
 /**
- * The chosen CV plus one document per required kind the vault has. `missing`
- * lists requirements with no matching document, or cut by the attachment cap.
+ * The chosen CV plus one document for every document kind each requirement
+ * names; a combined requirement ("transcript and degree certificate") is
+ * checked kind by kind. `missing` lists kinds with no matching document, or
+ * cut by the attachment cap. Free-text items (e.g. "personal statement") are
+ * written, not uploaded, so they are not checked here.
  */
 export function chooseAttachments(
   documents: ReadonlyArray<DocRef>,
@@ -35,14 +41,17 @@ export function chooseAttachments(
 ): { chosen: Array<DocRef>; missing: Array<string> } {
   const chosen: Array<DocRef> = cv ? [cv] : [];
   const missing: Array<string> = [];
+  const seen = new Set<Kind>();
   for (const requirement of requiredDocuments) {
-    const kinds = REQUIREMENT_KINDS.filter(([pattern]) => pattern.test(requirement)).map(([, kind]) => kind);
-    if (kinds.length === 0) continue; // CVs and free-text items (e.g. "statement") aren't vault documents
-    const doc = documents.find((d) => kinds.includes(d.kind));
-    if (!doc) missing.push(requirement);
-    else if (!chosen.some((c) => c.id === doc.id)) {
-      if (chosen.length < MAX_ATTACHMENTS) chosen.push(doc);
-      else missing.push(`${requirement} (over the ${MAX_ATTACHMENTS}-file limit)`);
+    for (const [pattern, kind, label] of REQUIREMENT_KINDS) {
+      if (!pattern.test(requirement) || seen.has(kind)) continue;
+      seen.add(kind);
+      const doc = kind === "cv" ? cv : documents.find((d) => d.kind === kind);
+      if (!doc) missing.push(label);
+      else if (!chosen.some((c) => c.id === doc.id)) {
+        if (chosen.length < MAX_ATTACHMENTS) chosen.push(doc);
+        else missing.push(`${label} (over the ${MAX_ATTACHMENTS}-file limit)`);
+      }
     }
   }
   return { chosen, missing };

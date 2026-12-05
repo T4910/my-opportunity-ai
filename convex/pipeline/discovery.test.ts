@@ -2,6 +2,7 @@ import { Effect, Layer } from "effect";
 import { describe, expect, it } from "vite-plus/test";
 import type { Id } from "../_generated/dataModel";
 import type { Candidate } from "../model/schemas";
+import { StoreError } from "../services/errors";
 import { Llm } from "../services/Llm";
 import { Web } from "../services/Web";
 import {
@@ -109,5 +110,31 @@ describe("discoverFromSource", () => {
     );
     expect(result.cards).toEqual([]);
     expect(repo.saved).toEqual([]);
+  });
+});
+
+describe("discovery budget", () => {
+  it("charges research attempts before research, even when saving then fails", async () => {
+    const found = ["A", "B"].map((t) => candidate(t));
+    const llm = Llm.scripted({ extract: [{ isOpportunity: true, candidates: found }] });
+    const web = Web.fixtures({
+      pages: { [LISTING]: { url: LISTING, title: "Jobs", text: "Graduate roles ".repeat(50), via: "fixture" } },
+    });
+    const failingRepo = Layer.succeed(
+      IntakeRepo,
+      IntakeRepo.of({
+        profileContext: () => Effect.succeed({ compiled: "", tracks: [] }),
+        save: () => Effect.fail(new StoreError({ message: "db down", cause: null })),
+      }),
+    );
+    let charged = 0;
+    const exit = await Effect.runPromise(
+      discoverFromSource({ url: LISTING, label: "Jobs", seenKeys: [] }, 6, (n) => void (charged += n)).pipe(
+        Effect.provide(Layer.mergeAll(llm.layer, web.layer, failingRepo)),
+        Effect.result,
+      ),
+    );
+    expect(exit._tag).toBe("Failure");
+    expect(charged).toBe(2);
   });
 });

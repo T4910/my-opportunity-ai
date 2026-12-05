@@ -7,6 +7,7 @@ import { Context, Effect, Layer } from "effect";
 import { internal } from "../_generated/api";
 import type { ActionCtx } from "../_generated/server";
 import { redactSensitive } from "../model/placeholders";
+import { escapeHtml, splitHtml, unescapeHtml } from "../model/text";
 import { StoreError } from "./errors";
 
 export class Redactor extends Context.Service<Redactor, { redact(text: string): Effect.Effect<string, StoreError> }>()(
@@ -32,3 +33,17 @@ export class Redactor extends Context.Service<Redactor, { redact(text: string): 
     );
   }
 }
+
+/**
+ * Redacts Telegram HTML. Formatters escape values before they reach the
+ * boundary (`A & B` becomes `A &amp; B`), so each text node is unescaped,
+ * redacted and escaped again; tags pass through unchanged.
+ */
+export const redactHtml = (html: string) =>
+  Effect.gen(function* () {
+    const redactor = yield* Redactor;
+    const parts = yield* Effect.forEach(splitHtml(html), (part) =>
+      part.tag ? Effect.succeed(part.value) : Effect.map(redactor.redact(unescapeHtml(part.value)), escapeHtml),
+    );
+    return parts.join("");
+  });

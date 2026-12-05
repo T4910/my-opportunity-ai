@@ -460,4 +460,48 @@ describe("review fixes", () => {
     await t.mutation(internal.discovery.recordCheck, { id, checkedAt: now, error: null, seenKeys: ["b"] });
     expect((await t.query(api.discovery.list, { sessionToken }))[0]).toMatchObject({ seen: 2, checking: false });
   });
+
+  it("closes a reply whose worker died, so the thread takes new messages", async () => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    try {
+      const t = convexTest(schema, modules);
+      const sessionToken = await withSession(t);
+      const threadId = await t.mutation(api.chat.send, { sessionToken, threadId: null, text: "hi" });
+      await expect(t.mutation(api.chat.send, { sessionToken, threadId, text: "again" })).rejects.toThrow(/Wait/);
+
+      vi.setSystemTime(Date.now() + 11 * 60 * 1000);
+      // The test session lasts a minute; keep it alive across the jump.
+      await t.run(async (ctx) => {
+        for (const row of await ctx.db.query("sessions").collect())
+          await ctx.db.patch(row._id, { expiresAt: Date.now() + 60_000 });
+      });
+      await t.mutation(api.chat.send, { sessionToken, threadId, text: "again" });
+      const replies = await t.run((ctx) =>
+        ctx.db
+          .query("chatMessages")
+          .filter((q) => q.eq(q.field("role"), "assistant"))
+          .collect(),
+      );
+      expect(replies.map((m) => [m.pending, m.error !== null])).toEqual([
+        [false, true],
+        [true, false],
+      ]);
+
+      vi.setSystemTime(Date.now() + 11 * 60 * 1000);
+      expect(await t.mutation(internal.chat.closeStaleReplies, {})).toBe(1);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("closes runs left open by a dead worker", async () => {
+    const t = convexTest(schema, modules);
+    const sessionToken = await withSession(t);
+    const id = await t.mutation(internal.opportunities.saveFromPipeline, { draft: opportunityDraft });
+    const runId = await t.mutation(api.applications.prepare, { sessionToken, id });
+    expect(await t.mutation(internal.runs.closeStale, {})).toBe(0);
+    await t.run((ctx) => ctx.db.patch(runId, { status: "running", startedAt: Date.now() - 60 * 60 * 1000 }));
+    expect(await t.mutation(internal.runs.closeStale, {})).toBe(1);
+    expect(await t.query(api.applications.latestRun, { sessionToken, id })).toMatchObject({ status: "failed" });
+  });
 });

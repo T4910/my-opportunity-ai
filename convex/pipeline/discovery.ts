@@ -52,7 +52,16 @@ export function mergeSeen(seen: ReadonlyArray<string>, added: ReadonlyArray<stri
   return [...new Set([...added, ...seen])].slice(0, MAX_SEEN_KEYS);
 }
 
-export const discoverFromSource = Effect.fn("discoverFromSource")(function* (source: WatchSource, limit: number) {
+/**
+ * `charge` is called with the number of candidates just before they are
+ * researched, so the caller's budget counts them even if this source then
+ * fails or dies part-way through.
+ */
+export const discoverFromSource = Effect.fn("discoverFromSource")(function* (
+  source: WatchSource,
+  limit: number,
+  charge: (attempts: number) => void = () => {},
+) {
   const web = yield* Web;
   const llm = yield* Llm;
   const repo = yield* IntakeRepo;
@@ -75,6 +84,7 @@ export const discoverFromSource = Effect.fn("discoverFromSource")(function* (sou
   });
   const found = extraction.isOpportunity ? extraction.candidates : [];
   const { fresh, overflow } = pickNew(found, source.seenKeys, now, Math.min(limit, PER_SOURCE_LIMIT));
+  if (fresh.length) yield* Effect.sync(() => charge(fresh.length));
   const result = fresh.length
     ? yield* researchCandidates(fresh, {
         text: `Found on ${source.label || source.url} (${source.url})`,
