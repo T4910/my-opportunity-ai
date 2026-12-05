@@ -314,17 +314,17 @@ html[data-look="band-e1"] :is(input[data-slot="input"], select):focus-visible {
 }
 
 /* band-e2 (20 × 24): side band, filled mono fields on a heavy rule */
-html[data-look="band-e2"] :is(input[data-slot="input"], textarea[data-slot="textarea"], select) {
+html[data-look^="band-e2"] :is(input[data-slot="input"], textarea[data-slot="textarea"], select) {
   font-family: var(--font-mono);
   background: #222;
   border: 0;
   border-bottom: 3px solid #6a6a6a;
   border-radius: 0;
 }
-html[data-look="band-e2"] :is(input[data-slot="input"], textarea[data-slot="textarea"], select):focus-visible {
+html[data-look^="band-e2"] :is(input[data-slot="input"], textarea[data-slot="textarea"], select):focus-visible {
   border-bottom-color: #e0e0e0;
 }
-html[data-look="band-e2"] [data-slot="button"] {
+html[data-look^="band-e2"] [data-slot="button"] {
   border-radius: 0;
 }
 
@@ -353,5 +353,13 @@ html[data-look="band-e3"] textarea[data-slot="textarea"] {
   border-color: #3a3a3a;
 }
 html[data-look="band-e3"] :is(input[data-slot="input"], select):focus-visible {
+  border-bottom-color: #fff;
+}
+
+/* band-e2-light: 37 with a lighter rule under each field */
+html[data-look="band-e2-light"] :is(input[data-slot="input"], textarea[data-slot="textarea"], select) {
+  border-bottom-color: #a8a8a8;
+}
+html[data-look="band-e2-light"] :is(input[data-slot="input"], textarea[data-slot="textarea"], select):focus-visible {
   border-bottom-color: #fff;
 }
