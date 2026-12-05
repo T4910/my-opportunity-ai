@@ -9,7 +9,7 @@ import { errorMessage, useOwnerMutation, useOwnerQuery } from "#/lib/convex";
 import { Button } from "#/components/ui/button";
 import { Input } from "#/components/ui/input";
 import { Textarea } from "#/components/ui/textarea";
-import { Loading, Section } from "#/components/ui-bits";
+import { Item, ItemList, Loading, Section } from "#/components/ui-bits";
 
 type Referee = Omit<Doc<"referees">, "_id" | "_creationTime">;
 type SourceKind = Doc<"linkedSources">["kind"];
@@ -102,26 +102,26 @@ export function Referees() {
       ) : referees.length === 0 ? (
         <p className="text-sm text-muted-foreground">No referees yet.</p>
       ) : (
-        <ul className="divide-y">
+        <ItemList>
           {referees.map((r, i) => (
-            <li key={r._id} className="flex items-center justify-between gap-3 py-2 text-sm">
-              <div className="min-w-0">
-                <p>
-                  {[r.title, r.name].filter(Boolean).join(" ")} <span className="meta">referee_{i + 1}</span>
-                </p>
-                <p className="meta">{[r.relationship, r.organization].filter(Boolean).join(" · ")}</p>
-              </div>
-              <div className="flex shrink-0 gap-3 whitespace-nowrap">
-                <button type="button" className="meta hover:text-foreground" onClick={() => setEditing(r._id)}>
-                  edit
-                </button>
-                <button type="button" className="meta hover:text-bad" onClick={() => void remove({ id: r._id })}>
-                  delete
-                </button>
-              </div>
-            </li>
+            <Item
+              key={r._id}
+              label={`referee_${i + 1}`}
+              title={[r.title, r.name].filter(Boolean).join(" ")}
+              meta={[r.relationship, r.organization].filter(Boolean).join(" · ")}
+              actions={
+                <>
+                  <button type="button" className="hover:text-foreground" onClick={() => setEditing(r._id)}>
+                    edit
+                  </button>
+                  <button type="button" className="hover:text-bad" onClick={() => void remove({ id: r._id })}>
+                    delete
+                  </button>
+                </>
+              }
+            />
           ))}
-        </ul>
+        </ItemList>
       )}
     </Section>
   );
@@ -191,29 +191,36 @@ export function LinkedSources({ links }: { links: Links | undefined }) {
       {sources === undefined ? (
         <Loading />
       ) : (
-        <ul className="divide-y">
+        <ItemList>
           {sources.map((s) => (
-            <li key={s._id} className="flex items-start justify-between gap-3 py-2 text-sm">
-              <div className="min-w-0">
-                <a href={s.url} target="_blank" rel="noreferrer" className="block truncate">
+            <Item
+              key={s._id}
+              label={s.kind}
+              title={
+                <a href={s.url} target="_blank" rel="noreferrer">
                   {s.url}
                 </a>
-                <p className={`meta ${s.status === "failed" ? "text-bad" : ""}`}>
-                  {s.kind} · {s.status === "pending" ? "reading…" : s.status === "failed" ? s.error : "read"}
-                </p>
-                {s.summary && <p className="mt-1 text-muted-foreground">{s.summary}</p>}
-              </div>
-              <div className="flex shrink-0 gap-3">
-                <button type="button" className="meta hover:text-foreground" onClick={() => void submit(s.url, s.kind)}>
-                  re-read
-                </button>
-                <button type="button" className="meta hover:text-bad" onClick={() => void remove({ id: s._id })}>
-                  delete
-                </button>
-              </div>
-            </li>
+              }
+              meta={
+                <span className={s.status === "failed" ? "text-bad" : ""}>
+                  {s.status === "pending" ? "reading…" : s.status === "failed" ? s.error : "read"}
+                </span>
+              }
+              actions={
+                <>
+                  <button type="button" className="hover:text-foreground" onClick={() => void submit(s.url, s.kind)}>
+                    re-read
+                  </button>
+                  <button type="button" className="hover:text-bad" onClick={() => void remove({ id: s._id })}>
+                    delete
+                  </button>
+                </>
+              }
+            >
+              {s.summary || null}
+            </Item>
           ))}
-        </ul>
+        </ItemList>
       )}
     </Section>
   );
@@ -257,21 +264,21 @@ export function WritingSamples() {
       {samples === undefined ? (
         <Loading />
       ) : (
-        <ul className="divide-y">
+        <ItemList>
           {samples.map((s) => (
-            <li key={s._id} className="flex items-center justify-between gap-3 py-2 text-sm">
-              <div className="min-w-0">
-                <p className="truncate">{s.title}</p>
-                <p className="meta">
-                  {s.url ? "from a linked page" : "pasted"} · {s.text.split(/\s+/).length} words
-                </p>
-              </div>
-              <button type="button" className="meta hover:text-bad" onClick={() => void remove({ id: s._id })}>
-                delete
-              </button>
-            </li>
+            <Item
+              key={s._id}
+              label={s.url ? "linked page" : "pasted"}
+              title={s.title}
+              meta={`${s.text.split(/\s+/).length} words`}
+              actions={
+                <button type="button" className="hover:text-bad" onClick={() => void remove({ id: s._id })}>
+                  delete
+                </button>
+              }
+            />
           ))}
-        </ul>
+        </ItemList>
       )}
     </Section>
   );

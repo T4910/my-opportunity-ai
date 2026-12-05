@@ -5,7 +5,7 @@ import type { FunctionReturnType } from "convex/server";
 import { errorMessage, useOwnerMutation, useOwnerQuery } from "#/lib/convex";
 import { Button } from "#/components/ui/button";
 import { Input } from "#/components/ui/input";
-import { Loading, Section } from "#/components/ui-bits";
+import { Item, ItemList, Loading, Section } from "#/components/ui-bits";
 import { SettingsNav } from "#/components/SettingsNav";
 import { cn } from "#/lib/utils";
 
@@ -108,19 +108,23 @@ function ChainEditor({ task, providers, now }: { task: Task; providers: Overview
         )
       }
     >
-      <p className="meta mb-2">{TASK_HELP[task.task]}</p>
+      <p className="meta mb-3">{TASK_HELP[task.task]}</p>
       {!editing ? (
-        <ol className="space-y-1.5">
+        <ItemList ordered>
           {task.entries.map((e, i) => (
-            <li key={e.key} className="flex flex-wrap items-baseline gap-x-3 text-sm">
-              <span className="meta w-4">{i + 1}.</span>
-              <span className={cn("font-mono", !configured.has(e.provider) && "text-muted-foreground line-through")}>
-                {e.provider}/{e.model}
-              </span>
-              <StatusLine status={e} now={now} />
-            </li>
+            <Item
+              key={e.key}
+              muted={!configured.has(e.provider)}
+              label={i === 0 ? "first" : `fallback ${i}`}
+              title={
+                <span className={cn("font-mono", !configured.has(e.provider) && "line-through")}>
+                  {e.provider}/{e.model}
+                </span>
+              }
+              meta={<StatusLine status={e} now={now} />}
+            />
           ))}
-        </ol>
+        </ItemList>
       ) : (
         <div className="space-y-2">
           {entries.map((e, i) => (
@@ -238,14 +242,17 @@ function ProvidersPage() {
             <ChainEditor key={t.task} task={t} providers={overview.providers} now={now} />
           ))}
           <Section title="Search and scraping">
-            <ul className="space-y-1.5">
+            <ItemList>
               {overview.services.map((s) => (
-                <li key={s.key} className="flex flex-wrap items-baseline gap-x-3 text-sm">
-                  <span className={cn(!s.configured && "text-muted-foreground line-through")}>{s.label}</span>
-                  <StatusLine status={s} now={now} />
-                </li>
+                <Item
+                  key={s.key}
+                  muted={!s.configured}
+                  label={s.configured ? "key set" : "no key"}
+                  title={<span className={cn(!s.configured && "line-through")}>{s.label}</span>}
+                  meta={<StatusLine status={s} now={now} />}
+                />
               ))}
-            </ul>
+            </ItemList>
           </Section>
         </>
       )}

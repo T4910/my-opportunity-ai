@@ -7,7 +7,7 @@ import { Button } from "#/components/ui/button";
 import { Input } from "#/components/ui/input";
 import { Textarea } from "#/components/ui/textarea";
 import { ListEditor } from "#/components/ListEditor";
-import { Loading, Section } from "#/components/ui-bits";
+import { Item, ItemList, Loading, Section } from "#/components/ui-bits";
 import { Stories } from "#/components/Stories";
 import { LinkedSources, Referees, WritingSamples } from "#/components/VaultExtras";
 
@@ -376,24 +376,25 @@ function Documents() {
       {docs === undefined ? (
         <Loading />
       ) : (
-        <ul className="divide-y">
+        <ItemList>
           {docs.map((d) => (
-            <li key={d._id} className="flex items-center justify-between gap-3 py-2 text-sm">
-              <div className="min-w-0">
-                <a href={d.url ?? undefined} target="_blank" rel="noreferrer" className="truncate">
+            <Item
+              key={d._id}
+              label={d.kind}
+              title={
+                <a href={d.url ?? undefined} target="_blank" rel="noreferrer">
                   {d.title}
                 </a>
-                <p className="meta">
-                  {d.kind}
-                  {d.track ? ` · ${d.track}` : ""} · {Math.ceil(d.size / 1024)} KB
-                </p>
-              </div>
-              <button type="button" className="meta hover:text-bad" onClick={() => void removeDocument({ id: d._id })}>
-                delete
-              </button>
-            </li>
+              }
+              meta={`${d.track ? `${d.track} · ` : ""}${Math.ceil(d.size / 1024)} KB`}
+              actions={
+                <button type="button" className="hover:text-bad" onClick={() => void removeDocument({ id: d._id })}>
+                  delete
+                </button>
+              }
+            />
           ))}
-        </ul>
+        </ItemList>
       )}
     </Section>
   );

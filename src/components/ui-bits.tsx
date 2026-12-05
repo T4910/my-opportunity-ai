@@ -77,3 +77,43 @@ export function Empty({ children }: { children: ReactNode }) {
 export function Loading() {
   return <p className="meta py-6 text-center">loading…</p>;
 }
+
+/**
+ * A list of records inside a section (documents, sources, referees…). Each
+ * item has a small-caps label (its kind), a title, optional actions, a mono
+ * meta line and an optional body; sections.css lays them out.
+ */
+export function ItemList({ children, ordered }: { children: ReactNode; ordered?: boolean }) {
+  const Tag = ordered ? "ol" : "ul";
+  return <Tag className="items">{children}</Tag>;
+}
+
+export function Item({
+  label,
+  title,
+  meta,
+  actions,
+  children,
+  muted,
+}: {
+  label?: ReactNode;
+  title: ReactNode;
+  meta?: ReactNode;
+  actions?: ReactNode;
+  children?: ReactNode;
+  muted?: boolean;
+}) {
+  return (
+    <li className={cn("item", muted && "item-muted")}>
+      <div className="item-head">
+        <div className="item-heading">
+          {label !== undefined && <span className="item-label">{label}</span>}
+          <div className="item-title">{title}</div>
+        </div>
+        {actions && <div className="item-actions">{actions}</div>}
+      </div>
+      {meta && <div className="item-meta">{meta}</div>}
+      {children && <div className="item-body">{children}</div>}
+    </li>
+  );
+}

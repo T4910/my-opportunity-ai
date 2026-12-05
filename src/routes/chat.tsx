@@ -7,7 +7,7 @@ import { errorMessage, useOwnerAction, useOwnerMutation, useOwnerQuery, useOwner
 import { CopyButton } from "#/components/ApplicationPanel";
 import { Button } from "#/components/ui/button";
 import { Textarea } from "#/components/ui/textarea";
-import { Empty, Loading, Section } from "#/components/ui-bits";
+import { Empty, Item, ItemList, Loading, Section } from "#/components/ui-bits";
 import { cn } from "#/lib/utils";
 
 type Message = Doc<"chatMessages">;
@@ -106,32 +106,33 @@ function MemoryInbox() {
   if (!pending || pending.length === 0) return null;
   return (
     <Section title="Remember these?">
-      <ul className="divide-y">
+      <ItemList>
         {pending.map((s) => (
-          <li key={s._id} className="flex items-center justify-between gap-3 py-2 text-sm">
-            <span>
-              <span className="label-caps mr-2">{s.kind}</span>
-              {s.summary}
-            </span>
-            <span className="flex shrink-0 gap-3">
-              <button
-                type="button"
-                className="meta hover:text-good"
-                onClick={() => void resolve({ id: s._id, accept: true })}
-              >
-                save
-              </button>
-              <button
-                type="button"
-                className="meta hover:text-bad"
-                onClick={() => void resolve({ id: s._id, accept: false })}
-              >
-                dismiss
-              </button>
-            </span>
-          </li>
+          <Item
+            key={s._id}
+            label={s.kind}
+            title={s.summary}
+            actions={
+              <>
+                <button
+                  type="button"
+                  className="hover:text-good"
+                  onClick={() => void resolve({ id: s._id, accept: true })}
+                >
+                  save
+                </button>
+                <button
+                  type="button"
+                  className="hover:text-bad"
+                  onClick={() => void resolve({ id: s._id, accept: false })}
+                >
+                  dismiss
+                </button>
+              </>
+            }
+          />
         ))}
-      </ul>
+      </ItemList>
     </Section>
   );
 }

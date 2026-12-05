@@ -9,7 +9,7 @@ import { errorMessage, useOwnerMutation, useOwnerQuery } from "#/lib/convex";
 import { Button } from "#/components/ui/button";
 import { Input } from "#/components/ui/input";
 import { Textarea } from "#/components/ui/textarea";
-import { Loading, Section } from "#/components/ui-bits";
+import { Item, ItemList, Loading, Section } from "#/components/ui-bits";
 
 type Story = Omit<Doc<"stories">, "_id" | "_creationTime">;
 
@@ -114,24 +114,28 @@ export function Stories() {
         <Loading />
       ) : (
         <>
-          <ul className="divide-y">
-            {stories.map((s) => (
-              <li key={s._id} className="flex items-start justify-between gap-3 py-2 text-sm">
-                <div className="min-w-0">
-                  <p>{s.title}</p>
-                  <p className="meta">{[s.prompt, ...s.tags].filter(Boolean).join(" · ")}</p>
-                </div>
-                <div className="flex shrink-0 gap-3">
-                  <button type="button" className="meta hover:text-foreground" onClick={() => setEditing(s._id)}>
-                    edit
-                  </button>
-                  <button type="button" className="meta hover:text-bad" onClick={() => void remove({ id: s._id })}>
-                    delete
-                  </button>
-                </div>
-              </li>
+          <ItemList>
+            {stories.map((s, i) => (
+              <Item
+                key={s._id}
+                label={`story ${i + 1}`}
+                title={s.title}
+                meta={s.tags.filter(Boolean).join(" · ") || undefined}
+                actions={
+                  <>
+                    <button type="button" className="hover:text-foreground" onClick={() => setEditing(s._id)}>
+                      edit
+                    </button>
+                    <button type="button" className="hover:text-bad" onClick={() => void remove({ id: s._id })}>
+                      delete
+                    </button>
+                  </>
+                }
+              >
+                {s.prompt || null}
+              </Item>
             ))}
-          </ul>
+          </ItemList>
           {missing.length > 0 && (
             <p className="meta mt-3">
               No story yet for: {missing.slice(0, 3).join(" / ")}

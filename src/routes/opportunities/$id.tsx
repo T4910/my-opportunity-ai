@@ -6,7 +6,7 @@ import { applyTarget } from "#/lib/apply";
 import { errorMessage, useOwnerMutation, useOwnerQuery } from "#/lib/convex";
 import { Button } from "#/components/ui/button";
 import { ApplicationPanel } from "#/components/ApplicationPanel";
-import { Deadline, Empty, Loading, Score, Section, StatusTag } from "#/components/ui-bits";
+import { Deadline, Empty, Item, ItemList, Loading, Score, Section, StatusTag } from "#/components/ui-bits";
 
 type Opportunity = Doc<"opportunities">;
 const STATUSES: ReadonlyArray<Opportunity["status"]> = [
@@ -157,28 +157,25 @@ function OpportunityPage() {
             ))}
           </ol>
           {a.requirements.length > 0 && (
-            <table className="mt-4 w-full text-left text-sm">
-              <thead>
-                <tr className="label-caps">
-                  <th className="py-1 pr-2 font-normal">requirement</th>
-                  <th className="py-1 pr-2 font-normal">kind</th>
-                  <th className="py-1 font-normal">status</th>
-                </tr>
-              </thead>
-              <tbody className="divide-y">
+            <div className="mt-6">
+              <h3 className="label-caps mb-3">requirements</h3>
+              <ItemList>
                 {a.requirements.map((r) => (
-                  <tr key={r.text} title={r.note}>
-                    <td className="py-1.5 pr-2">{r.text}</td>
-                    <td className="meta py-1.5 pr-2">{r.kind}</td>
-                    <td
-                      className={`meta py-1.5 ${r.status === "met" ? "text-good" : r.status === "unmet" ? "text-bad" : ""}`}
-                    >
-                      {r.status}
-                    </td>
-                  </tr>
+                  <Item
+                    key={r.text}
+                    label={r.kind}
+                    title={r.text}
+                    meta={
+                      <span className={r.status === "met" ? "text-good" : r.status === "unmet" ? "text-bad" : ""}>
+                        {r.status}
+                      </span>
+                    }
+                  >
+                    {r.note || null}
+                  </Item>
                 ))}
-              </tbody>
-            </table>
+              </ItemList>
+            </div>
           )}
           {a.suggestedTrack && <p className="meta mt-3">suggested CV: {a.suggestedTrack}</p>}
         </Section>
@@ -196,23 +193,24 @@ function OpportunityPage() {
         {o.facts.length === 0 ? (
           <p className="text-sm text-muted-foreground">No facts gathered.</p>
         ) : (
-          <ul className="space-y-2 text-sm">
+          <ItemList>
             {o.facts.map((f) => (
-              <li key={`${f.label}:${f.value}`}>
-                <span className="label-caps">{f.label}</span>
-                <p>
-                  {f.value}{" "}
-                  {f.sourceUrl ? (
-                    <a href={f.sourceUrl} target="_blank" rel="noreferrer" className="meta">
+              <Item
+                key={`${f.label}:${f.value}`}
+                label={f.label}
+                title={f.value}
+                meta={
+                  f.sourceUrl ? (
+                    <a href={f.sourceUrl} target="_blank" rel="noreferrer">
                       source
                     </a>
                   ) : (
-                    <span className="meta text-warn">unverified</span>
-                  )}
-                </p>
-              </li>
+                    <span className="text-warn">unverified</span>
+                  )
+                }
+              />
             ))}
-          </ul>
+          </ItemList>
         )}
         {o.requiredDocuments.length > 0 && (
           <p className="meta mt-3">
