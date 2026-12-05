@@ -27,7 +27,7 @@ export function Deadline({ deadline, verified, text }: { deadline: number | null
   const label = days < 0 ? "closed" : days === 0 ? "today" : `${days}d`;
   return (
     <span
-      className={cn("meta", urgent && "text-bad")}
+      className={cn("meta whitespace-nowrap", urgent && "text-bad")}
       title={verified ? "Read on an official page" : "Not confirmed on an official page"}
     >
       {formatDate(deadline)} · {label}
@@ -44,9 +44,9 @@ const VERDICT_CLASS: Record<string, string> = {
 };
 
 export function Score({ score, verdict }: { score: number | null; verdict: string | null }) {
-  if (score === null) return <span className="meta">unscored</span>;
+  if (score === null) return <span className="meta whitespace-nowrap">unscored</span>;
   return (
-    <span className={cn("font-mono text-sm tabular-nums", verdict ? VERDICT_CLASS[verdict] : "")}>
+    <span className={cn("font-mono text-sm whitespace-nowrap tabular-nums", verdict ? VERDICT_CLASS[verdict] : "")}>
       {String(score).padStart(2, " ")}/100{verdict ? ` ${verdict}` : ""}
     </span>
   );
@@ -54,7 +54,7 @@ export function Score({ score, verdict }: { score: number | null; verdict: strin
 
 export function StatusTag({ status }: { status: string }) {
   return (
-    <span className="rounded-sm border px-1.5 py-0.5 font-mono text-[0.7rem] uppercase tracking-wider">{status}</span>
+    <span className="rounded-sm border px-1.5 py-0.5 whitespace-nowrap font-mono text-[0.7rem] uppercase tracking-wider">{status}</span>
   );
 }
 

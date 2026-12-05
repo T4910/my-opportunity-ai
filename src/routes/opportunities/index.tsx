@@ -44,7 +44,7 @@ function Opportunities() {
                     {o.organization || "—"} · {o.kind}
                   </p>
                 </div>
-                <div className="flex shrink-0 items-center gap-3">
+                <div className="flex shrink-0 flex-wrap items-center gap-x-3 gap-y-1">
                   <Score score={o.score} verdict={o.verdict} />
                   <Deadline deadline={o.deadline} verified={o.deadlineVerified} />
                   <StatusTag status={o.status} />
