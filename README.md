@@ -29,7 +29,10 @@ For a throwaway local backend with no Convex account:
 
 ## Configuration
 
-Set these on the Convex deployment (`npx convex env set NAME value`):
+Fill in `.env.local` (copy `.env.example` if it's missing; each variable has a
+note on where to get it), then copy the backend values to Convex in one go with
+`pnpm env:push` (add `-- --prod` for production). Empty lines are skipped. The
+variables are:
 
 | Variable                                                                                      | Notes                                                                |
 | --------------------------------------------------------------------------------------------- | -------------------------------------------------------------------- |
