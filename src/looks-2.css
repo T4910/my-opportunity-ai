@@ -365,3 +365,54 @@ html[data-look="band-e2-light"] :is(input[data-slot="input"], textarea[data-slot
 html[data-look="band-e2-hair"] :is(input[data-slot="input"], textarea[data-slot="textarea"], select) {
   border-bottom-width: 1px;
 }
+
+/* ===== Roomy 37: band-e2-r2 (2px rule) and band-e2-r1 (1px rule) =====
+ * More air everywhere: wider band, bigger padding, taller fields, wider gaps.
+ * Square corners throughout. */
+html[data-look^="band-e2-r"] * {
+  border-radius: 0 !important;
+}
+html[data-look^="band-e2-r"] .panel {
+  margin-block-end: 2rem;
+}
+@media (min-width: 640px) {
+  html[data-look^="band-e2-r"] .panel {
+    grid-template-columns: 14rem 1fr;
+  }
+  html[data-look^="band-e2-r"] .panel > div:first-child {
+    padding: 1.75rem 1.5rem;
+  }
+  html[data-look^="band-e2-r"] .panel > :not(:first-child) {
+    padding: 1.75rem 2rem 0;
+  }
+  html[data-look^="band-e2-r"] .panel > :last-child {
+    padding-bottom: 2rem;
+  }
+}
+html[data-look^="band-e2-r"] .panel .grid {
+  gap: 1.5rem;
+}
+html[data-look^="band-e2-r"] .panel label > * + * {
+  margin-top: 0.6rem;
+}
+html[data-look^="band-e2-r"] .panel .meta {
+  line-height: 1.6;
+}
+html[data-look^="band-e2-r"] :is(input[data-slot="input"], select) {
+  height: 2.75rem;
+  padding-inline: 0.9rem;
+}
+html[data-look^="band-e2-r"] textarea[data-slot="textarea"] {
+  padding: 0.9rem;
+  min-height: 7rem;
+}
+html[data-look^="band-e2-r"] .panel [data-slot="button"] {
+  height: 2.75rem;
+  padding-inline: 1.25rem;
+}
+html[data-look="band-e2-r2"] :is(input[data-slot="input"], textarea[data-slot="textarea"], select) {
+  border-bottom-width: 2px;
+}
+html[data-look="band-e2-r1"] :is(input[data-slot="input"], textarea[data-slot="textarea"], select) {
+  border-bottom-width: 1px;
+}
