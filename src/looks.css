@@ -128,7 +128,7 @@ html[data-look="resend"] [data-slot="button"][data-variant="outline"] {
 }
 
 /* ---------- 04 Underline: no boxes, a single rule under each field ---------- */
-:root[data-look="underline"] {
+:root[data-look^="underline"] {
   --background: #1b1b1b;
   --secondary-background: #1b1b1b;
   --foreground: #ececec;
@@ -138,12 +138,12 @@ html[data-look="resend"] [data-slot="button"][data-variant="outline"] {
   --border: #ffffff24;
   color-scheme: dark;
 }
-html[data-look="underline"] .panel {
+html[data-look^="underline"] .panel {
   border-width: 1px 0 0;
   border-radius: 0;
   padding-inline: 0;
 }
-html[data-look="underline"] :is(input[data-slot="input"], textarea[data-slot="textarea"], select) {
+html[data-look^="underline"] :is(input[data-slot="input"], textarea[data-slot="textarea"], select) {
   background: transparent;
   border: 0;
   border-bottom: 1px solid #7a7a7a;
@@ -151,11 +151,11 @@ html[data-look="underline"] :is(input[data-slot="input"], textarea[data-slot="te
   padding-inline: 0;
   color: #fff;
 }
-html[data-look="underline"] textarea[data-slot="textarea"] {
+html[data-look^="underline"] textarea[data-slot="textarea"] {
   border: 1px solid #7a7a7a;
   padding-inline: 0.75rem;
 }
-html[data-look="underline"] :is(input[data-slot="input"], textarea[data-slot="textarea"], select):focus-visible {
+html[data-look^="underline"] :is(input[data-slot="input"], textarea[data-slot="textarea"], select):focus-visible {
   border-color: #fff;
   box-shadow: 0 1px 0 #fff;
 }
@@ -250,7 +250,7 @@ html[data-look="bevel"] [data-slot="button"] {
 }
 
 /* ---------- 08 Terminal: mono fields with a left rule, no boxes ---------- */
-:root[data-look="terminal"] {
+:root[data-look^="terminal"] {
   --background: #0e0e0e;
   --secondary-background: #0e0e0e;
   --foreground: #e0e0e0;
@@ -260,11 +260,11 @@ html[data-look="bevel"] [data-slot="button"] {
   --border: #2a2a2a;
   color-scheme: dark;
 }
-html[data-look="terminal"] .panel {
+html[data-look^="terminal"] .panel {
   border-width: 0 0 0 1px;
   border-radius: 0;
 }
-html[data-look="terminal"] :is(input[data-slot="input"], textarea[data-slot="textarea"], select) {
+html[data-look^="terminal"] :is(input[data-slot="input"], textarea[data-slot="textarea"], select) {
   font-family: var(--font-mono);
   background: #1a1a1a;
   border: 0;
@@ -272,11 +272,11 @@ html[data-look="terminal"] :is(input[data-slot="input"], textarea[data-slot="tex
   border-radius: 0;
   color: #f0f0f0;
 }
-html[data-look="terminal"] :is(input[data-slot="input"], textarea[data-slot="textarea"], select):focus-visible {
+html[data-look^="terminal"] :is(input[data-slot="input"], textarea[data-slot="textarea"], select):focus-visible {
   border-left-color: #f0f0f0;
   box-shadow: none;
 }
-html[data-look="terminal"] [data-slot="button"] {
+html[data-look^="terminal"] [data-slot="button"] {
   font-family: var(--font-mono);
   border-radius: 0;
 }
@@ -381,7 +381,7 @@ html[data-look="paper"] :is(input[data-slot="input"], textarea[data-slot="textar
 }
 
 /* ---------- 12 Filled rule: no panels, filled fields with a heavy bottom rule ---------- */
-:root[data-look="filled"] {
+:root[data-look^="filled"] {
   --background: #1f1f1f;
   --secondary-background: #1f1f1f;
   --foreground: #ececec;
@@ -391,21 +391,21 @@ html[data-look="paper"] :is(input[data-slot="input"], textarea[data-slot="textar
   --border: transparent;
   color-scheme: dark;
 }
-html[data-look="filled"] .panel {
+html[data-look^="filled"] .panel {
   padding-inline: 0;
 }
-html[data-look="filled"] h2.label-caps {
+html[data-look^="filled"] h2.label-caps {
   font-size: 0.8rem;
   color: #ececec;
 }
-html[data-look="filled"] :is(input[data-slot="input"], textarea[data-slot="textarea"], select) {
+html[data-look^="filled"] :is(input[data-slot="input"], textarea[data-slot="textarea"], select) {
   background: #2e2e2e;
   border: 0;
   border-bottom: 2px solid #5e5e5e;
   border-radius: 4px 4px 0 0;
   color: #fff;
 }
-html[data-look="filled"] :is(input[data-slot="input"], textarea[data-slot="textarea"], select):focus-visible {
+html[data-look^="filled"] :is(input[data-slot="input"], textarea[data-slot="textarea"], select):focus-visible {
   border-bottom-color: #f0f0f0;
   box-shadow: none;
 }
@@ -441,7 +441,7 @@ html[data-look="contrast"] :is(input[data-slot="input"], textarea[data-slot="tex
 }
 
 /* ---------- 14 Header band: titled bar on each panel, dark fields below ---------- */
-:root[data-look="band"] {
+:root[data-look^="band"] {
   --background: #262626;
   --secondary-background: #2f2f2f;
   --foreground: #ececec;
@@ -451,23 +451,23 @@ html[data-look="contrast"] :is(input[data-slot="input"], textarea[data-slot="tex
   --border: #00000066;
   color-scheme: dark;
 }
-html[data-look="band"] .panel {
+html[data-look^="band"] .panel {
   padding-top: 0;
   overflow: hidden;
 }
-html[data-look="band"] .panel > div:first-child {
+html[data-look^="band"] .panel > div:first-child {
   margin: 0 -1rem 1rem;
   padding: 0.6rem 1rem;
   background: #1c1c1c;
   border-bottom: 1px solid #00000066;
 }
-html[data-look="band"] :is(input[data-slot="input"], textarea[data-slot="textarea"], select) {
+html[data-look^="band"] :is(input[data-slot="input"], textarea[data-slot="textarea"], select) {
   background: #1f1f1f;
   border: 1px solid #4d4d4d;
   border-radius: 3px;
   color: #fff;
 }
-html[data-look="band"] :is(input[data-slot="input"], textarea[data-slot="textarea"], select):focus-visible {
+html[data-look^="band"] :is(input[data-slot="input"], textarea[data-slot="textarea"], select):focus-visible {
   border-color: #dadada;
   box-shadow: none;
 }

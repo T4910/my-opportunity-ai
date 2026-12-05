@@ -4,6 +4,7 @@
 @import "@fontsource/roboto-mono/400.css";
 @import "@fontsource/roboto-mono/500.css";
 @import "./looks.css";
+@import "./looks-2.css";
 
 /*
  * Theme copied from blog.codej.studio: grays only, 1px borders at 25% opacity,
