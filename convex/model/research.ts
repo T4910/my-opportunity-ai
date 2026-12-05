@@ -3,7 +3,7 @@
  * depend on the model following instructions.
  */
 import type { AssessmentOutput, ResearchReport } from "./schemas";
-import { canonicalUrl, parseDeadline } from "./text";
+import { canonicalUrl, normalizeName, parseDeadline } from "./text";
 
 export const RESEARCH_BUDGET = { searches: 3, fetches: 6 } as const;
 export const HARD_UNMET_SCORE_CAP = 30;
@@ -91,4 +91,38 @@ export function rankResults<T extends { url: string }>(results: ReadonlyArray<T>
     .map((r, i) => ({ r, i, s: score(r.url) }))
     .sort((a, b) => b.s - a.s || a.i - b.i)
     .map((x) => x.r);
+}
+
+/**
+ * One screenshot often lists the same opportunity twice (a title card and a
+ * caption). Merge candidates with the same normalised title and organisation,
+ * or the same first link, keeping the first and pooling URLs.
+ */
+export function dedupeCandidates<C extends { title: string; organization: string; urls: ReadonlyArray<string> }>(
+  candidates: ReadonlyArray<C>,
+): Array<C> {
+  const merged: Array<C> = [];
+  const keyOf = (c: C) => `${normalizeName(c.title)}|${normalizeName(c.organization)}`;
+  const firstUrl = (c: C) => (c.urls[0] ? (canonicalUrl(c.urls[0]) ?? c.urls[0]) : null);
+  for (const candidate of candidates) {
+    const key = keyOf(candidate);
+    const url = firstUrl(candidate);
+    const index = merged.findIndex((m) => keyOf(m) === key || (url !== null && firstUrl(m) === url));
+    if (index < 0) {
+      merged.push(candidate);
+      continue;
+    }
+    const existing = merged[index]!;
+    const urls = [...existing.urls];
+    const known = new Set(urls.map((u) => canonicalUrl(u) ?? u));
+    for (const u of candidate.urls) {
+      const k = canonicalUrl(u) ?? u;
+      if (!known.has(k)) {
+        known.add(k);
+        urls.push(u);
+      }
+    }
+    merged[index] = { ...existing, urls };
+  }
+  return merged;
 }

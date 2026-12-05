@@ -10,7 +10,11 @@ import type { Doc, Id } from "../_generated/dataModel";
 import { formatRunResult, type OutgoingMessage } from "../model/telegram";
 import { escapeHtml, truncate } from "../model/text";
 import { Notifier } from "../services/Notifier";
-import { runIntake } from "./intake";
+import { MAX_CANDIDATES, runIntake } from "./intake";
+
+/** Gemini accepts up to 20 MB inline; keep a margin for base64 and the prompt. */
+export const MAX_IMAGE_BYTES = 15 * 1024 * 1024;
+const TOO_LARGE = "That image is over 15 MB. Send it as a photo (compressed), not as a file.";
 
 export type RunIo = {
   siteUrl: string;
@@ -45,10 +49,12 @@ export const processIntakeRun = Effect.fn("processIntakeRun")(function* (run: Do
     let imageStorageId = run.input.imageStorageId;
     if (run.input.telegramFileId) {
       const file = yield* notifier.downloadFile(run.input.telegramFileId);
+      if (file.bytes.length > MAX_IMAGE_BYTES) return yield* Effect.fail(new Error(TOO_LARGE));
       imageStorageId = yield* io.storeImage(file.bytes, file.mimeType);
       image = { base64: file.base64, mimeType: file.mimeType };
     } else if (imageStorageId) {
       image = yield* io.readImage(imageStorageId);
+      if ((image.base64.length * 3) / 4 > MAX_IMAGE_BYTES) return yield* Effect.fail(new Error(TOO_LARGE));
     }
 
     const result = yield* runIntake({ text: run.input.text, image, source: run.source, imageStorageId });
@@ -63,6 +69,12 @@ export const processIntakeRun = Effect.fn("processIntakeRun")(function* (run: Do
     if (result.failures.length) {
       yield* notify({
         text: `⚠️ Research failed for ${result.failures.length} item(s); they were saved unscored:\n${escapeHtml(truncate(result.failures.join("\n"), 800))}`,
+        buttons: [],
+      });
+    }
+    if (result.skipped.length) {
+      yield* notify({
+        text: `ℹ️ ${result.skipped.length} more in that post weren't researched (I do ${MAX_CANDIDATES} at a time). Send these separately:\n${escapeHtml(truncate(result.skipped.join("\n"), 800))}`,
         buttons: [],
       });
     }

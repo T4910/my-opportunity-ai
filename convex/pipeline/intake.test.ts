@@ -8,7 +8,8 @@ import { Llm } from "../services/Llm";
 import { Notifier } from "../services/Notifier";
 import { Store } from "../services/Store";
 import { Web } from "../services/Web";
-import { IntakeRepo, runIntake } from "./intake";
+import { dedupeCandidates } from "../model/research";
+import { IntakeRepo, MAX_CANDIDATES, runIntake } from "./intake";
 import { STARTED_MESSAGE, processIntakeRun, type RunIo } from "./intakeRun";
 
 function memoryRepo(profile = "# Applicant profile\nName: Tobi\nFirst Class BSc Computer Science") {
@@ -181,6 +182,60 @@ describe("runIntake", () => {
   });
 });
 
+describe("screenshots", () => {
+  const screenshot = { base64: "iVBORw0KGgo=", mimeType: "image/png" };
+
+  it("uses the vision chain, merges repeated candidates and lists what it skipped", async () => {
+    const many = Array.from({ length: MAX_CANDIDATES + 2 }, (_, i) => ({
+      ...candidate,
+      title: `Scholarship ${i}`,
+      urls: [],
+    }));
+    const duplicate = { ...candidate, title: "Scholarship  0", urls: ["https://example.org/s0"] };
+    const llm = Llm.scripted({
+      vision: [{ isOpportunity: true, candidates: [...many, duplicate] }],
+      // Research fails for all, so each is saved unscored; enough to count them.
+      research: [],
+    });
+    const repo = memoryRepo();
+    const result = await Effect.runPromise(
+      runIntake({ text: "", image: screenshot, source: "telegram", imageStorageId: null }).pipe(
+        Effect.provide(Layer.mergeAll(llm.layer, webFixtures().layer, repo.layer)),
+      ),
+    );
+    expect(llm.calls[0]!.task).toBe("vision");
+    expect(result.cards).toHaveLength(MAX_CANDIDATES);
+    expect(result.skipped).toEqual([`Scholarship ${MAX_CANDIDATES}`, `Scholarship ${MAX_CANDIDATES + 1}`]);
+    expect(repo.saved.map((s) => s.draft.title)).not.toContain("Scholarship  0");
+  });
+
+  it("reports one card when two candidates resolve to the same opportunity", async () => {
+    const llm = Llm.scripted({
+      extract: [
+        { isOpportunity: true, candidates: [candidate, { ...candidate, title: "Edinburgh AI MSc" }] },
+        assessmentReply(60),
+        assessmentReply(60),
+      ],
+      research: [researchReply, researchReply],
+    });
+    const result = await Effect.runPromise(
+      runIntake({ text: "x", image: null, source: "web", imageStorageId: null }).pipe(
+        Effect.provide(Layer.mergeAll(llm.layer, webFixtures().layer, memoryRepo().layer)),
+      ),
+    );
+    expect(result.cards).toHaveLength(1);
+  });
+});
+
+describe("dedupeCandidates", () => {
+  it("merges by name or first link and pools URLs", () => {
+    const a = { title: "The Chevening Scholarship", organization: "FCDO", urls: ["https://chevening.org/"] };
+    const b = { title: "Chevening scholarship", organization: "fcdo", urls: ["https://x.com/post"] };
+    const c = { title: "Other", organization: "", urls: ["https://www.chevening.org"] };
+    expect(dedupeCandidates([a, b, c])).toEqual([{ ...a, urls: ["https://chevening.org/", "https://x.com/post"] }]);
+  });
+});
+
 describe("processIntakeRun", () => {
   const run = {
     _id: "run1",
@@ -221,6 +276,26 @@ describe("processIntakeRun", () => {
       notifier.sent[1]!.message.buttons.flat().some((b) => b.url === "https://app.example/opportunities/opp1"),
     ).toBe(true);
     expect(finished).toEqual([{ status: "done", opportunityIds: ["opp1"], error: null }]);
+  });
+
+  it("refuses oversized uploads with a readable message", async () => {
+    const notifier = Notifier.recording();
+    const finished: Array<{ status: string }> = [];
+    const big: RunIo = {
+      ...io(finished),
+      readImage: () => Effect.succeed({ base64: "A".repeat(21 * 1024 * 1024), mimeType: "image/png" }),
+    };
+    const withUpload = {
+      ...(run as object),
+      input: { text: "", imageStorageId: "st9", telegramFileId: null },
+    } as never;
+    await Effect.runPromise(
+      processIntakeRun(withUpload, big).pipe(
+        Effect.provide(Layer.mergeAll(notifier.layer, Llm.scripted({}).layer, webFixtures().layer, memoryRepo().layer)),
+      ),
+    ).catch(() => undefined);
+    expect(notifier.sent.at(-1)!.message.text).toContain("over 15 MB");
+    expect(finished.at(-1)!.status).toBe("failed");
   });
 
   it("reports a failure to the user and marks the run failed", async () => {

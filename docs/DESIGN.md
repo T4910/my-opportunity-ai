@@ -52,8 +52,10 @@ reasons for them. Terms in **bold** are defined in [GLOSSARY.md](./GLOSSARY.md).
    action replies "❌ Couldn't start". If the worker fails, it replies "❌ Failed: reason".
 2. **Extract** (`extract` chain). The LLM turns the input into one or more candidate
    opportunities. Screenshots use the `vision` chain (Q22).
-3. **Dedupe.** Candidates are matched against existing opportunities by official
-   URL, then by a normalised `name|organisation|cycle-year` key.
+3. **Dedupe.** Within one input, candidates with the same normalised name and
+   organisation (or the same first link) are merged first. Saved opportunities are
+   then matched by official URL, then by a normalised `name|organisation|cycle-year`
+   key. Two candidates that resolve to one saved row produce one card.
 4. **Research** (deterministic, budgeted — Q21). At most 3 searches and 6 page
    fetches per opportunity. Pages are cached for 7 days. The pipeline, not the
    model, chooses what to fetch, so it works on providers without tool calling
@@ -67,9 +69,12 @@ reasons for them. Terms in **bold** are defined in [GLOSSARY.md](./GLOSSARY.md).
    0–100 score and "why it isn't 100" reasons (Q8). Code clamps the score: an
    unmet hard requirement caps it at 30 and marks the verdict `ineligible`.
 7. **Notify.** One Telegram message per run, ranked by score, with inline buttons
-   `✉️ Draft email`, `📋 Apply page`, `⏭ Skip`, `✅ Mark applied`.
+   `✍️ Prepare application`, `📋 Apply page`, `⏭ Skip`, `✅ Mark applied`.
 
-Concurrency for multi-opportunity screenshots is 2 (Q22).
+Multi-opportunity screenshots are researched with concurrency 2 (Q22). At most 8
+candidates are researched per input; the rest are listed back to the user to send
+separately. Images over 15 MB are refused with a readable message (Gemini's inline
+limit is 20 MB).
 
 ### Lifecycle (Q16)
 

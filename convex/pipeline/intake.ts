@@ -10,7 +10,7 @@ import type { Id } from "../_generated/dataModel";
 import { internal } from "../_generated/api";
 import type { ActionCtx } from "../_generated/server";
 import { ASSESS_SYSTEM, EXTRACT_SYSTEM, RESEARCH_SYSTEM } from "../model/prompts";
-import { RESEARCH_BUDGET, finalizeAssessment, rankResults, verifyCitations } from "../model/research";
+import { RESEARCH_BUDGET, dedupeCandidates, finalizeAssessment, rankResults, verifyCitations } from "../model/research";
 import { AssessmentOutput, Extraction, ResearchReport, type Candidate } from "../model/schemas";
 import type { OpportunityCard } from "../model/telegram";
 import { canonicalUrl, dedupeKey, extractUrls, parseDeadline, truncate } from "../model/text";
@@ -64,7 +64,12 @@ export type IntakeInput = {
   imageStorageId: Id<"_storage"> | null;
 };
 
-export type IntakeResult = { cards: Array<OpportunityCard>; failures: Array<string> };
+export type IntakeResult = {
+  cards: Array<OpportunityCard>;
+  failures: Array<string>;
+  /** Candidates left out because the post listed more than MAX_CANDIDATES. */
+  skipped: Array<string>;
+};
 
 const fetchable = (url: string) => {
   try {
@@ -287,10 +292,12 @@ export const runIntake = Effect.fn("runIntake")(function* (input: IntakeInput) {
     messages: [{ role: "user", content }],
   });
   if (!extraction.isOpportunity || extraction.candidates.length === 0) {
-    return { cards: [], failures: [] } satisfies IntakeResult;
+    return { cards: [], failures: [], skipped: [] } satisfies IntakeResult;
   }
 
-  const candidates = extraction.candidates.slice(0, MAX_CANDIDATES);
+  const unique = dedupeCandidates(extraction.candidates);
+  const candidates = unique.slice(0, MAX_CANDIDATES);
+  const skipped = unique.slice(MAX_CANDIDATES).map((c) => c.title);
   const failures: Array<string> = [];
   const cards = yield* Effect.forEach(
     candidates,
@@ -306,5 +313,9 @@ export const runIntake = Effect.fn("runIntake")(function* (input: IntakeInput) {
       ),
     { concurrency: 2 },
   );
-  return { cards, failures } satisfies IntakeResult;
+  // Two candidates can still resolve to one saved opportunity (e.g. the same
+  // official page); report it once.
+  const seen = new Set<string>();
+  const distinct = cards.filter((card) => !seen.has(card.id) && seen.add(card.id));
+  return { cards: distinct, failures, skipped } satisfies IntakeResult;
 });
