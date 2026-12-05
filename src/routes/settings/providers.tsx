@@ -124,7 +124,7 @@ function ChainEditor({ task, providers, now }: { task: Task; providers: Overview
       ) : (
         <div className="space-y-2">
           {entries.map((e, i) => (
-            <div key={i} className="grid grid-cols-[7rem_1fr_auto] items-center gap-2">
+            <div key={i} className="grid grid-cols-1 items-center gap-2 border-b pb-2 sm:grid-cols-[7rem_minmax(0,1fr)_auto] sm:border-0 sm:pb-0">
               <select
                 className="h-9 rounded-sm border bg-background px-2 text-sm"
                 value={e.provider}
@@ -143,15 +143,16 @@ function ChainEditor({ task, providers, now }: { task: Task; providers: Overview
                 value={e.model}
                 onChange={(ev) => setEntries(entries.map((x, j) => (j === i ? { ...x, model: ev.target.value } : x)))}
               />
-              <span className="meta flex gap-2">
-                <button type="button" disabled={i === 0} onClick={() => move(i, -1)}>
+              <span className="meta flex justify-end gap-1 [&>button]:px-1.5">
+                <button type="button" aria-label="Move up" disabled={i === 0} onClick={() => move(i, -1)}>
                   ↑
                 </button>
-                <button type="button" disabled={i === entries.length - 1} onClick={() => move(i, 1)}>
+                <button type="button" aria-label="Move down" disabled={i === entries.length - 1} onClick={() => move(i, 1)}>
                   ↓
                 </button>
                 <button
                   type="button"
+                  aria-label="Remove"
                   className="hover:text-bad"
                   onClick={() => setEntries(entries.filter((_, j) => j !== i))}
                 >
