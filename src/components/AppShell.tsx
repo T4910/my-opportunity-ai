@@ -77,7 +77,7 @@ export function AppShell({ children }: { children: ReactNode }) {
           <img src="/favicon.svg" alt="" className="size-6" />
           opportunitist
         </Link>
-        <nav className="flex items-center gap-4 text-sm">
+        <nav className="flex flex-wrap items-center gap-x-4 gap-y-1 text-sm">
           {token &&
             NAV.map((item) => (
               <Link

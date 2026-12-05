@@ -2,8 +2,9 @@
  * Sections and form fields: the "side band, 2px rule, roomy" style.
  *
  * <Section> renders .section > .section-band (title + actions) + .section-body.
- * From 640px the band is a dark column on the left and the body sits to its
- * right; on phones the band is a strip across the top. Actions in the band
+ * From 1024px the band is a dark column on the left and the body sits to its
+ * right; below that it is a strip across the top, so the body keeps the full
+ * width its sm:/md: grids were laid out for. Actions in the band
  * wrap under the title instead of overflowing.
  *
  * Fields are filled with a 2px rule underneath and mono values. These rules are
@@ -24,6 +25,11 @@ html[data-theme="dark"] {
   --field-text: #fff;
   --rule: #6a6a6a;
   --rule-focus: #e0e0e0;
+}
+
+/* Long URLs and identifiers wrap instead of pushing the page sideways. */
+main {
+  overflow-wrap: break-word;
 }
 
 /* ---------- sections ---------- */
@@ -54,8 +60,9 @@ html[data-theme="dark"] {
 .section-body {
   min-width: 0;
   padding: 1.25rem 1rem;
+  overflow-wrap: anywhere;
 }
-@media (min-width: 640px) {
+@media (min-width: 1024px) {
   .section {
     grid-template-columns: 14rem minmax(0, 1fr);
   }
@@ -110,4 +117,29 @@ textarea[data-slot="textarea"] {
 :is(.grid, .flex):has(> input[data-slot="input"], > select) > [data-slot="button"] {
   height: 2.75rem;
   padding-inline: 1.25rem;
+}
+
+/* ---------- touch ----------
+ * On touch screens and phone widths, small text controls (nav links, filters,
+ * edit/delete/copy, reorder arrows) get a 40px tap area. */
+@media (pointer: coarse), (max-width: 639px) {
+  button,
+  nav a,
+  .tap {
+    min-height: 2.5rem;
+  }
+  button {
+    min-width: 2.5rem;
+  }
+  nav a,
+  .tap {
+    display: inline-flex;
+    align-items: center;
+  }
+  button:not([data-slot]) {
+    padding-inline: 0.25rem;
+  }
+  [data-slot="button"] {
+    min-height: 2.5rem;
+  }
 }

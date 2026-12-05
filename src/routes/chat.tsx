@@ -72,7 +72,7 @@ function MessageView({ message }: { message: Message }) {
   const mine = message.role === "user";
   return (
     <div className={cn("max-w-[85%]", mine ? "ml-auto" : "")}>
-      <div className={cn("rounded-sm border p-3 text-sm whitespace-pre-wrap", mine ? "bg-card" : "bg-background")}>
+      <div className={cn("rounded-sm border p-3 text-sm whitespace-pre-wrap [overflow-wrap:anywhere]", mine ? "bg-card" : "bg-background")}>
         {message.pending ? (
           <span className="meta">thinking…</span>
         ) : message.error ? (

@@ -3,6 +3,7 @@
  * is a text, number or select input; numbers accept empty for null.
  */
 import { Input } from "#/components/ui/input";
+import { Textarea } from "#/components/ui/textarea";
 
 export type FieldSpec<T> = {
   key: keyof T & string;
@@ -57,9 +58,9 @@ export function ListEditor<T extends Record<string, unknown>>({
                     ))}
                   </select>
                 ) : field.type === "textarea" ? (
-                  <textarea
+                  <Textarea
                     id={id}
-                    className="mt-1 min-h-16 w-full rounded-sm border bg-background px-2 py-1.5 text-sm"
+                    className="mt-1"
                     value={String(value ?? "")}
                     onChange={(e) => update(index, field.key, e.target.value)}
                   />

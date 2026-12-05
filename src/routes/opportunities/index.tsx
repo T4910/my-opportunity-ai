@@ -18,7 +18,7 @@ function Opportunities() {
             key={f}
             to="/opportunities"
             search={{ status: f }}
-            className="meta rounded-sm border px-2 py-1 no-underline hover:text-foreground"
+            className="tap meta rounded-sm border px-2 py-1 no-underline hover:text-foreground"
             activeProps={{ className: "bg-card text-foreground" }}
           >
             {f}
