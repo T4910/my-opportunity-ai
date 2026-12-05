@@ -505,3 +505,35 @@ describe("review fixes", () => {
     expect(await t.query(api.applications.latestRun, { sessionToken, id })).toMatchObject({ status: "failed" });
   });
 });
+
+describe("chat usage and export", () => {
+  it("adds model usage to the thread and exports finished messages with placeholders intact", async () => {
+    const t = convexTest(schema, modules);
+    const sessionToken = await withSession(t);
+    const threadId = await t.run((ctx) =>
+      ctx.db.insert("chatThreads", { title: "Test", channel: "web", summary: null, summarizedThrough: null, updatedAt: 0 }),
+    );
+    await t.run(async (ctx) => {
+      await ctx.db.insert("chatMessages", { threadId, role: "user", content: "Draft it", pending: false, error: null });
+      await ctx.db.insert("chatMessages", {
+        threadId,
+        role: "assistant",
+        content: "Call {{phone}}",
+        pending: false,
+        error: null,
+      });
+      await ctx.db.insert("chatMessages", { threadId, role: "assistant", content: "", pending: false, error: "429" });
+    });
+    await t.mutation(internal.chat.addUsage, {
+      threadId,
+      records: [
+        { model: "openrouter:x", promptTokens: 100, completionTokens: 20, cost: 0.002 },
+        { model: "gemini:y", promptTokens: 50, completionTokens: 10, cost: null },
+      ],
+    });
+    const data = await t.query(api.chat.messages, { sessionToken, threadId });
+    expect(data?.thread.usage).toEqual({ calls: 2, promptTokens: 150, completionTokens: 30, cost: 0.002, unpricedCalls: 1 });
+    const exported = await t.query(api.chat.exportThread, { sessionToken, threadId });
+    expect(exported?.messages.map((m) => m.content)).toEqual(["Draft it", "Call {{phone}}"]);
+  });
+});

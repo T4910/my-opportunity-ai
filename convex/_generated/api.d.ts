@@ -52,6 +52,7 @@ import type * as services_Llm from "../services/Llm.js";
 import type * as services_Notifier from "../services/Notifier.js";
 import type * as services_Redactor from "../services/Redactor.js";
 import type * as services_Store from "../services/Store.js";
+import type * as services_Usage from "../services/Usage.js";
 import type * as services_Web from "../services/Web.js";
 import type * as services_chain from "../services/chain.js";
 import type * as services_errors from "../services/errors.js";
@@ -112,6 +113,7 @@ declare const fullApi: ApiFromModules<{
   "services/Notifier": typeof services_Notifier;
   "services/Redactor": typeof services_Redactor;
   "services/Store": typeof services_Store;
+  "services/Usage": typeof services_Usage;
   "services/Web": typeof services_Web;
   "services/chain": typeof services_chain;
   "services/errors": typeof services_errors;

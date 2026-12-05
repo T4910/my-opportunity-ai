@@ -35,7 +35,9 @@ function NotificationsForm({ initial }: { initial: Settings }) {
   const [followUpDays, setFollowUpDays] = useState(initial.followUpDays);
   const [status, setStatus] = useState<string | null>(null);
 
-  useEffect(() => setOffsets(initial.reminderOffsets.join(", ")), [initial.reminderOffsets]);
+  useEffect(() => {
+    setOffsets(initial.reminderOffsets.join(", "));
+  }, [initial.reminderOffsets]);
 
   async function onSave() {
     setStatus("saving…");

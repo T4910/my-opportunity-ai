@@ -2,7 +2,7 @@
  * Hooks for owner-only Convex functions: they add the session token and turn
  * an UNAUTHORIZED error into a sign-out.
  */
-import { useMutation, useQuery, useAction } from "convex/react";
+import { useAction, useConvex, useMutation, useQuery } from "convex/react";
 import { ConvexError } from "convex/values";
 import type { FunctionArgs, FunctionReference, FunctionReturnType } from "convex/server";
 import { useCallback } from "react";
@@ -26,7 +26,7 @@ export function useOwnerQuery<F extends FunctionReference<"query", "public", Wit
   return useQuery(fn, queryArgs as never);
 }
 
-function useGuarded<F extends FunctionReference<"mutation" | "action", "public", WithSession>>(
+function useGuarded<F extends FunctionReference<"query" | "mutation" | "action", "public", WithSession>>(
   run: (args: FunctionArgs<F>) => Promise<FunctionReturnType<F>>,
 ) {
   const sessionToken = useSessionToken();
@@ -50,6 +50,14 @@ export function useOwnerMutation<F extends FunctionReference<"mutation", "public
 
 export function useOwnerAction<F extends FunctionReference<"action", "public", WithSession>>(fn: F) {
   return useGuarded<F>(useAction(fn) as never);
+}
+
+/** Runs an owner query once (no subscription), e.g. to build a download. */
+export function useOwnerQueryOnce<F extends FunctionReference<"query", "public", WithSession>>(fn: F) {
+  const convex = useConvex();
+  // Same cast as useOwnerQuery: query()'s rest-args typing cannot follow the generic F.
+  const run = useCallback((args: FunctionArgs<F>) => convex.query(fn, args as never), [convex, fn]);
+  return useGuarded<F>(run as never);
 }
 
 export function errorMessage(error: unknown): string {

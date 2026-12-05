@@ -19,6 +19,7 @@ import { extractUrls, truncate } from "../model/text";
 import { WRITING_RULES } from "../model/unslop";
 import { StoreError } from "../services/errors";
 import { Llm, type LlmMessage } from "../services/Llm";
+import { UsageSink, type UsageRecord } from "../services/Usage";
 import { Web } from "../services/Web";
 import { polish } from "./apply";
 
@@ -72,6 +73,7 @@ export class ChatRepo extends Context.Service<
       through: number,
       expectedThrough: number | null,
     ): Effect.Effect<boolean, StoreError>;
+    addUsage(threadId: Id<"chatThreads">, records: ReadonlyArray<UsageRecord>): Effect.Effect<void, StoreError>;
   }
 >()("opportunitist/pipeline/ChatRepo") {
   static fromActionCtx(ctx: Pick<ActionCtx, "runQuery" | "runMutation">): Layer.Layer<ChatRepo> {
@@ -92,6 +94,8 @@ export class ChatRepo extends Context.Service<
           call<boolean>("saveSummary", () =>
             ctx.runMutation(internal.chat.saveSummary, { threadId, summary, through, expectedThrough }),
           ),
+        addUsage: (threadId, records) =>
+          call<null>("addUsage", () => ctx.runMutation(internal.chat.addUsage, { threadId, records: [...records] })),
       }),
     );
   }
@@ -122,6 +126,19 @@ const linkedPage = Effect.fn("linkedPage")(function* (text: string) {
     ? `<linked_page url="${page.value.url}">\n${truncate(page.value.text, PAGE_CHARS)}\n</linked_page>`
     : `<linked_page url="${url}">(could not be fetched)</linked_page>`;
 });
+
+/** Runs `effect` collecting model usage, then adds it to the thread's totals (also on failure). */
+const charged = <A, E, R>(threadId: Id<"chatThreads">, effect: Effect.Effect<A, E, R>) =>
+  Effect.gen(function* () {
+    const repo = yield* ChatRepo;
+    const records: Array<UsageRecord> = [];
+    return yield* effect.pipe(
+      Effect.provideService(UsageSink, UsageSink.of({ record: (u) => void records.push(u) })),
+      Effect.ensuring(
+        Effect.suspend(() => (records.length ? repo.addUsage(threadId, records) : Effect.void)).pipe(Effect.ignore),
+      ),
+    );
+  });
 
 function causeMessage(cause: Cause.Cause<unknown>): string {
   const error = Cause.squash(cause);
@@ -169,7 +186,7 @@ export const replyInThread = Effect.fn("replyInThread")(function* (
 
   // tapCause, not tapError: a defect must also close the reply, or the thread
   // would refuse new messages until the stale-reply sweep runs.
-  const done = yield* work.pipe(
+  const done = yield* charged(threadId, work).pipe(
     Effect.tapCause((cause) =>
       repo.finishReply(messageId, { content: "", flags: [], error: causeMessage(cause) }).pipe(Effect.ignore),
     ),
@@ -177,7 +194,7 @@ export const replyInThread = Effect.fn("replyInThread")(function* (
   // Outside that boundary: the reply is saved, so a failed compaction is only
   // logged and never rewrites it. The next long reply tries again.
   if (done.compact)
-    yield* compactThread(threadId).pipe(
+    yield* compactThreadCharged(threadId).pipe(
       Effect.catchCause((cause) => Effect.logWarning(`auto-compaction failed: ${causeMessage(cause)}`)),
     );
   return done.result;
@@ -212,3 +229,6 @@ export const compactThread = Effect.fn("compactThread")(function* (threadId: Id<
   });
   return yield* repo.saveSummary(threadId, summary.trim(), older.at(-1)!.createdAt, c.summarizedThrough);
 });
+
+/** `compactThread`, with its model usage added to the thread. */
+export const compactThreadCharged = (threadId: Id<"chatThreads">) => charged(threadId, compactThread(threadId));

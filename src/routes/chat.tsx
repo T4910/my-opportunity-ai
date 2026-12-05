@@ -2,7 +2,8 @@ import { createFileRoute, useNavigate } from "@tanstack/react-router";
 import { useEffect, useRef, useState } from "react";
 import type { Doc, Id } from "../../convex/_generated/dataModel";
 import { api } from "../../convex/_generated/api";
-import { errorMessage, useOwnerAction, useOwnerMutation, useOwnerQuery } from "#/lib/convex";
+import { TextPart } from "@tanstack/ai-react/ui";
+import { errorMessage, useOwnerAction, useOwnerMutation, useOwnerQuery, useOwnerQueryOnce } from "#/lib/convex";
 import { CopyButton } from "#/components/ApplicationPanel";
 import { Button } from "#/components/ui/button";
 import { Textarea } from "#/components/ui/textarea";
@@ -16,13 +17,16 @@ function ThreadList({ current }: { current: Id<"chatThreads"> | undefined }) {
   const navigate = useNavigate();
   return (
     <nav className="space-y-1">
-      <button
-        type="button"
-        className={cn("meta block w-full text-left hover:text-foreground", !current && "text-foreground")}
+      <Button
+        variant="ghost"
+        className={cn(
+          "meta w-full justify-center border border-dashed md:justify-start",
+          !current && "bg-card text-foreground",
+        )}
         onClick={() => void navigate({ to: "/chat", search: {} })}
       >
         + new chat
-      </button>
+      </Button>
       {threads?.map((t) => (
         <button
           key={t._id}
@@ -72,13 +76,16 @@ function MessageView({ message }: { message: Message }) {
   const mine = message.role === "user";
   return (
     <div className={cn("max-w-[85%]", mine ? "ml-auto" : "")}>
-      <div className={cn("rounded-sm border p-3 text-sm whitespace-pre-wrap [overflow-wrap:anywhere]", mine ? "bg-card" : "bg-background")}>
+      <div className={cn("rounded-sm border p-3 text-sm [overflow-wrap:anywhere]", mine ? "bg-card" : "bg-background")}>
         {message.pending ? (
           <span className="meta">thinking…</span>
         ) : message.error ? (
           <span className="text-bad">No reply: {message.error}</span>
+        ) : mine ? (
+          <span className="whitespace-pre-wrap">{message.content}</span>
         ) : (
-          message.content
+          // TanStack AI's Markdown renderer: tables, lists, code. Raw HTML is escaped.
+          <TextPart content={message.content} className="chat-md" />
         )}
       </div>
       {!mine && !message.pending && !message.error && (
@@ -129,19 +136,142 @@ function MemoryInbox() {
   );
 }
 
+type ThreadUsage = {
+  calls: number;
+  promptTokens: number;
+  completionTokens: number;
+  cost: number;
+  unpricedCalls: number;
+} | null;
+
+const compactNumber = new Intl.NumberFormat("en", { notation: "compact", maximumFractionDigits: 1 });
+
+/** "12.4k tokens · $0.0031", or "· cost not reported" when no provider gave a price. */
+function usageLabel(usage: ThreadUsage): string {
+  if (!usage || usage.calls === 0) return "no model calls yet";
+  const tokens = `${compactNumber.format(usage.promptTokens + usage.completionTokens)} tokens`;
+  if (usage.unpricedCalls === usage.calls) return `${tokens} · cost not reported`;
+  const cost = `$${usage.cost < 0.01 ? usage.cost.toFixed(4) : usage.cost.toFixed(2)}`;
+  return usage.unpricedCalls > 0 ? `${tokens} · ${cost}+` : `${tokens} · ${cost}`;
+}
+
+function usageTitle(usage: ThreadUsage): string {
+  if (!usage) return "";
+  return [
+    `${usage.calls} model calls`,
+    `${usage.promptTokens.toLocaleString()} in / ${usage.completionTokens.toLocaleString()} out tokens`,
+    usage.unpricedCalls > 0 ? `${usage.unpricedCalls} calls had no reported cost (free tiers usually don't report one)` : "",
+  ]
+    .filter(Boolean)
+    .join("\n");
+}
+
+function download(fileName: string, text: string) {
+  const url = URL.createObjectURL(new Blob([text], { type: "text/markdown" }));
+  const a = document.createElement("a");
+  a.href = url;
+  a.download = fileName;
+  a.click();
+  URL.revokeObjectURL(url);
+}
+
+function ThreadBar({
+  threadId,
+  title,
+  channel,
+  usage,
+}: {
+  threadId: Id<"chatThreads">;
+  title: string;
+  channel: "web" | "telegram";
+  usage: ThreadUsage;
+}) {
+  const navigate = useNavigate();
+  const exportThread = useOwnerQueryOnce(api.chat.exportThread);
+  const remove = useOwnerMutation(api.chat.removeThread);
+  const [error, setError] = useState<string | null>(null);
+
+  async function onDownload() {
+    setError(null);
+    try {
+      const data = await exportThread({ threadId });
+      if (!data) return;
+      const body = data.messages
+        .map((m) => `## ${m.role === "user" ? "You" : "Opportunitist"}\n\n${m.content}`)
+        .join("\n\n");
+      const slug = data.title.replace(/[^\w\- ]+/g, "").trim().replace(/\s+/g, "-").slice(0, 50) || "chat";
+      download(`${slug}.md`, `# ${data.title}\n\n${body}\n`);
+    } catch (e) {
+      setError(errorMessage(e));
+    }
+  }
+
+  async function onDelete() {
+    if (!window.confirm(`Delete "${title}"? This can't be undone.`)) return;
+    try {
+      await remove({ threadId });
+      await navigate({ to: "/chat", search: {} });
+    } catch (e) {
+      setError(errorMessage(e));
+    }
+  }
+
+  return (
+    <div className="flex items-center justify-between gap-3 border-b pb-2">
+      <div className="min-w-0 flex-1">
+        <p className="truncate text-sm font-medium">
+          {channel === "telegram" ? "✈ " : ""}
+          {title}
+        </p>
+        <p className="meta" title={usageTitle(usage)}>
+          {usageLabel(usage)}
+        </p>
+      </div>
+      {error && <span className="meta text-bad">{error}</span>}
+      <div className="flex shrink-0 items-center gap-1 sm:gap-3">
+        <button type="button" className="meta hover:text-foreground" onClick={() => void onDownload()}>
+          download
+        </button>
+        <button type="button" className="meta hover:text-bad" onClick={() => void onDelete()}>
+          delete
+        </button>
+      </div>
+    </div>
+  );
+}
+
 function ChatPage() {
   const { thread } = Route.useSearch();
   const threadId = thread as Id<"chatThreads"> | undefined;
   const navigate = useNavigate();
   const data = useOwnerQuery(api.chat.messages, threadId ? { threadId } : "skip");
   const send = useOwnerMutation(api.chat.send);
-  const compact = useOwnerMutation(api.chat.compact);
+  const compact = useOwnerAction(api.chatWorker.compactNow);
+  const [compacting, setCompacting] = useState(false);
   const [text, setText] = useState("");
   const [error, setError] = useState<string | null>(null);
+  const [notice, setNotice] = useState<string | null>(null);
   const bottom = useRef<HTMLDivElement>(null);
   const busy = data?.messages.some((m) => m.pending) ?? false;
 
-  useEffect(() => bottom.current?.scrollIntoView({ block: "end" }), [data?.messages.length, busy]);
+  // Braces matter: newer browsers return a Promise from scrollIntoView, and React
+  // would treat a returned value as the effect's cleanup ("destroy is not a function").
+  useEffect(() => {
+    bottom.current?.scrollIntoView({ block: "end" });
+  }, [data?.messages.length, busy]);
+
+  async function onCompact() {
+    if (!threadId) return;
+    setCompacting(true);
+    setNotice(null);
+    try {
+      setNotice(await compact({ threadId }));
+    } catch (e) {
+      setError(errorMessage(e));
+    } finally {
+      setCompacting(false);
+    }
+  }
 
   async function onSend() {
     if (!text.trim()) return;
@@ -159,35 +289,39 @@ function ChatPage() {
   const compactedThrough = data?.thread.summarizedThrough ?? null;
 
   return (
-    <div className="grid gap-6 md:grid-cols-[14rem_1fr]">
-      <aside className="md:border-r md:pr-4">
+    // Fills the viewport under the header; only the thread list and the messages scroll.
+    <div className="grid min-h-0 flex-1 grid-rows-[auto_minmax(0,1fr)] gap-4 md:grid-cols-[14rem_minmax(0,1fr)] md:grid-rows-1 md:gap-6">
+      <aside className="max-h-28 overflow-y-auto md:max-h-none md:border-r md:pr-4">
         <ThreadList current={threadId} />
       </aside>
-      <div className="min-w-0 space-y-4">
-        <MemoryInbox />
-        {threadId && data === undefined ? (
-          <Loading />
-        ) : threadId && data === null ? (
-          <Empty>Chat not found.</Empty>
-        ) : visible.length === 0 ? (
-          <Empty>
-            Ask anything: draft the recommendation letter you were asked to write yourself, practise an interview
-            answer, compare programmes.
-          </Empty>
-        ) : (
-          <div className="space-y-3">
-            {visible.map((m) => (
-              <div key={m._id}>
-                {compactedThrough !== null && m._creationTime === compactedThrough && (
-                  <p className="meta my-2 text-center">— earlier messages are summarised —</p>
-                )}
-                <MessageView message={m} />
-              </div>
-            ))}
-            <div ref={bottom} />
-          </div>
-        )}
-        <div className="sticky bottom-0 space-y-2 border-t bg-background py-3">
+      <div className="flex min-h-0 min-w-0 flex-col">
+        {data && <ThreadBar threadId={data.thread._id} title={data.thread.title} channel={data.thread.channel} usage={data.thread.usage} />}
+        <div className="min-h-0 flex-1 space-y-4 overflow-y-auto py-4">
+          <MemoryInbox />
+          {threadId && data === undefined ? (
+            <Loading />
+          ) : threadId && data === null ? (
+            <Empty>Chat not found.</Empty>
+          ) : visible.length === 0 ? (
+            <Empty>
+              Ask anything: draft the recommendation letter you were asked to write yourself, practise an interview
+              answer, compare programmes.
+            </Empty>
+          ) : (
+            <div className="space-y-3">
+              {visible.map((m) => (
+                <div key={m._id}>
+                  {compactedThrough !== null && m._creationTime === compactedThrough && (
+                    <p className="meta my-2 text-center">— earlier messages are summarised —</p>
+                  )}
+                  <MessageView message={m} />
+                </div>
+              ))}
+              <div ref={bottom} />
+            </div>
+          )}
+        </div>
+        <div className="chat-composer space-y-2 border-t pt-3">
           <Textarea
             rows={3}
             placeholder="Message…  (Ctrl+Enter to send)"
@@ -197,11 +331,18 @@ function ChatPage() {
               if (e.key === "Enter" && (e.ctrlKey || e.metaKey)) void onSend();
             }}
           />
-          <div className="flex items-center justify-end gap-3">
+          <div className="flex flex-wrap items-center justify-end gap-3">
             {error && <span className="meta text-bad">{error}</span>}
+            {notice && <span className="meta">{notice}</span>}
             {threadId && (
-              <Button variant="outline" size="sm" disabled={busy} onClick={() => void compact({ threadId })}>
-                Compact
+              <Button
+                variant="outline"
+                size="sm"
+                disabled={busy || compacting}
+                title="Fold older messages into a summary so long chats stay cheap and focused"
+                onClick={() => void onCompact()}
+              >
+                {compacting ? "compacting…" : "Compact"}
               </Button>
             )}
             <Button size="sm" disabled={busy || !text.trim()} onClick={() => void onSend()}>

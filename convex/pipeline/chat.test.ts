@@ -48,6 +48,7 @@ function memoryRepo(messages: ChatContext["messages"], summary: string | null = 
           state.suggestions.push(...suggestions);
           return suggestions.map((s, i) => ({ id: `s${i}`, summary: s.summary }));
         }),
+      addUsage: () => Effect.void,
       saveSummary: (_t, s, through) =>
         Effect.sync(() => {
           state.summaries.push({ summary: s, through });

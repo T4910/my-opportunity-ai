@@ -219,7 +219,7 @@ function ProvidersPage() {
               Set in the Convex dashboard (Settings → Environment variables). Models from a provider without a key are
               skipped.
             </p>
-            <ul className="grid gap-1 text-sm sm:grid-cols-2">
+            <ul className="grid gap-x-12 gap-y-1.5 text-sm sm:grid-cols-2">
               {overview.providers.map((p) => (
                 <li key={p.provider} className="flex justify-between gap-3">
                   <span className="font-mono">{p.env}</span>

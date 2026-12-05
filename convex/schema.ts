@@ -393,6 +393,18 @@ export default defineSchema({
     summary: v.union(v.string(), v.null()),
     summarizedThrough: v.union(v.number(), v.null()),
     updatedAt: v.number(),
+    /** Model usage for this thread: replies, rewrites and compaction. */
+    usage: v.optional(
+      v.object({
+        calls: v.number(),
+        promptTokens: v.number(),
+        completionTokens: v.number(),
+        /** USD the providers reported; calls that report none add nothing. */
+        cost: v.number(),
+        /** Calls whose provider reported no cost. */
+        unpricedCalls: v.number(),
+      }),
+    ),
   }).index("by_channel_updatedAt", ["channel", "updatedAt"]),
 
   chatMessages: defineTable({

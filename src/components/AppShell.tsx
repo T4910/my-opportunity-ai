@@ -5,6 +5,7 @@ import { useOwnerMutation, useOwnerQuery } from "#/lib/convex";
 import { setSessionToken, signInUrl, useSessionToken } from "#/lib/session";
 import { currentTheme, setTheme, type Theme } from "#/lib/theme";
 import { Button } from "#/components/ui/button";
+import { cn } from "#/lib/utils";
 
 const NAV = [
   { to: "/", label: "Inbox" },
@@ -16,7 +17,9 @@ const NAV = [
 
 function ThemeToggle() {
   const [theme, setLocal] = useState<Theme | null>(null);
-  useEffect(() => setLocal(currentTheme()), []);
+  useEffect(() => {
+    setLocal(currentTheme());
+  }, []);
   if (!theme) return <span className="w-14" />;
   const next = theme === "dark" ? "light" : "dark";
   return (
@@ -67,11 +70,15 @@ export function AppShell({ children }: { children: ReactNode }) {
   const token = useSessionToken();
   const pathname = useRouterState({ select: (s) => s.location.pathname });
   const [hydrated, setHydrated] = useState(false);
-  useEffect(() => setHydrated(true), []);
+  useEffect(() => {
+    setHydrated(true);
+  }, []);
   const isAuthRoute = pathname.startsWith("/auth/");
+  // The chat fills the screen and scrolls inside itself.
+  const fullHeight = pathname === "/chat";
 
   return (
-    <div className="mx-auto flex min-h-screen max-w-5xl flex-col px-4">
+    <div className={cn("mx-auto flex max-w-5xl flex-col px-4", fullHeight ? "h-dvh" : "min-h-screen")}>
       <header className="flex flex-wrap items-center justify-between gap-3 border-b py-4">
         <Link to="/" className="flex items-center gap-2 font-mono text-sm font-medium tracking-tight no-underline">
           <img src="/favicon.svg" alt="" className="size-6" />
@@ -92,9 +99,9 @@ export function AppShell({ children }: { children: ReactNode }) {
             ))}
         </nav>
       </header>
-      <main className="flex-1 py-6">{!hydrated ? null : token || isAuthRoute ? children : <SignIn />}</main>
+      <main className={cn("flex-1 py-6", fullHeight && "flex min-h-0 flex-col")}>{!hydrated ? null : token || isAuthRoute ? children : <SignIn />}</main>
       {pathname === "/" && (
-        <footer className="flex items-center gap-4 border-t py-4">
+        <footer className="flex items-center justify-center gap-4 border-t py-4">
           <ThemeToggle />
           <SignOut />
         </footer>

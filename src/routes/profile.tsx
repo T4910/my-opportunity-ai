@@ -64,7 +64,9 @@ function ListInput({
   placeholder?: string;
 }) {
   const [draft, setDraft] = useState(value.join(", "));
-  useEffect(() => setDraft(value.join(", ")), [value]);
+  useEffect(() => {
+    setDraft(value.join(", "));
+  }, [value]);
   return (
     <Input
       value={draft}

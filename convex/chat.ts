@@ -168,6 +168,33 @@ export const saveSummary = internalMutation({
   },
 });
 
+export const addUsage = internalMutation({
+  args: {
+    threadId: v.id("chatThreads"),
+    records: v.array(
+      v.object({
+        model: v.string(),
+        promptTokens: v.number(),
+        completionTokens: v.number(),
+        cost: v.union(v.number(), v.null()),
+      }),
+    ),
+  },
+  handler: async (ctx, { threadId, records }) => {
+    const thread = await ctx.db.get(threadId);
+    if (!thread || records.length === 0) return;
+    const u = thread.usage ?? { calls: 0, promptTokens: 0, completionTokens: 0, cost: 0, unpricedCalls: 0 };
+    for (const r of records) {
+      u.calls += 1;
+      u.promptTokens += r.promptTokens;
+      u.completionTokens += r.completionTokens;
+      if (r.cost === null) u.unpricedCalls += 1;
+      else u.cost += r.cost;
+    }
+    await ctx.db.patch(threadId, { usage: u });
+  },
+});
+
 // ---- sending -----------------------------------------------------------------
 
 async function createThread(ctx: MutationCtx, channel: Channel, firstMessage: string) {
@@ -289,6 +316,8 @@ export const messages = ownerQuery({
         title: thread.title,
         summary: thread.summary,
         summarizedThrough: thread.summarizedThrough,
+        channel: thread.channel,
+        usage: thread.usage ?? null,
       },
       // The latest messages only; older ones live on in the thread summary.
       messages: (
@@ -302,6 +331,25 @@ export const messages = ownerQuery({
   },
 });
 
+/** The whole thread for download. Placeholders stay as they are: sensitive values never leave in an export. */
+export const exportThread = ownerQuery({
+  args: { threadId: v.id("chatThreads") },
+  handler: async (ctx, { threadId }) => {
+    const thread = await ctx.db.get(threadId);
+    if (!thread) return null;
+    const messages = await ctx.db
+      .query("chatMessages")
+      .withIndex("by_thread", (q) => q.eq("threadId", threadId))
+      .collect();
+    return {
+      title: thread.title,
+      messages: messages
+        .filter((m) => !m.pending && !m.error)
+        .map((m) => ({ role: m.role, content: m.content, createdAt: m._creationTime })),
+    };
+  },
+});
+
 /** A reply with placeholders filled in, for copying. Owner only; never sent to a model. */
 export const filledMessage = ownerQuery({
   args: { messageId: v.id("chatMessages") },
@@ -310,15 +358,6 @@ export const filledMessage = ownerQuery({
     if (!message) return null;
     const values = placeholderValues(await loadProfile(ctx), await ctx.db.query("referees").collect());
     return fillPlaceholders(message.content, values);
-  },
-});
-
-export const compact = ownerMutation({
-  args: { threadId: v.id("chatThreads") },
-  handler: async (ctx, { threadId }) => {
-    if (!(await ctx.db.get(threadId)))
-      throw new ConvexError({ code: "NOT_FOUND" as const, message: "Thread not found" });
-    await ctx.scheduler.runAfter(0, internal.chatWorker.compact, { threadId, telegramChatId: null });
   },
 });
 

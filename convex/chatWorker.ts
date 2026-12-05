@@ -8,7 +8,7 @@ import type { Id } from "./_generated/dataModel";
 import { ownerAction } from "./lib/owner";
 import { formatChatReply } from "./model/telegram";
 import { escapeHtml } from "./model/text";
-import { compactThread, replyInThread } from "./pipeline/chat";
+import { compactThreadCharged, replyInThread } from "./pipeline/chat";
 import { Notifier } from "./services/Notifier";
 import { runApp } from "./services/runtime";
 
@@ -46,13 +46,30 @@ export const compact = internalAction({
   handler: async (ctx, { threadId, telegramChatId }) => {
     await runApp(
       ctx,
-      compactThread(threadId).pipe(
+      compactThreadCharged(threadId).pipe(
         Effect.map((done) => (done ? "🗜 Compacted. I'll continue from a summary." : "Nothing to compact yet.")),
         Effect.catch((error) => Effect.succeed(`❌ Couldn't compact: ${error.message}`)),
         Effect.flatMap((text) => sendAll(telegramChatId, [{ text, buttons: [] }])),
       ),
     );
   },
+});
+
+/** Compacts from the web page and says what happened. */
+export const compactNow = ownerAction({
+  args: { threadId: v.id("chatThreads") },
+  handler: async (ctx, { threadId }): Promise<string> =>
+    runApp(
+      ctx,
+      compactThreadCharged(threadId).pipe(
+        Effect.map((done) =>
+          done
+            ? "Compacted: older messages are now a summary the model reads instead."
+            : "Nothing to compact yet: the last 6 messages always stay as they are.",
+        ),
+        Effect.catch((error) => Effect.succeed(`Couldn't compact: ${error.message}`)),
+      ),
+    ),
 });
 
 /** Saves an assistant reply (placeholders filled) as a Markdown document in the vault. */

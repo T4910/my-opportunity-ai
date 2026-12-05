@@ -12,7 +12,7 @@ import { createGeminiChat } from "@tanstack/ai-gemini";
 import { createGroqText } from "@tanstack/ai-groq";
 import { createOpenaiChat } from "@tanstack/ai-openai";
 import { createOpenRouterText } from "@tanstack/ai-openrouter";
-import { Context, Effect, Layer, Schema } from "effect";
+import { Context, Effect, Layer, Option, Schema } from "effect";
 import { optionalEnv } from "../lib/env";
 import { PROVIDER_KEY_ENV, llmKey, type ChainEntry, type LlmTask, type ProviderName } from "../model/providers";
 import { forLlm } from "../model/schemas";
@@ -20,6 +20,7 @@ import { runChain } from "./chain";
 import { ChainExhausted, ProviderCallError, type StoreError } from "./errors";
 import { Redactor } from "./Redactor";
 import { Store } from "./Store";
+import { UsageSink, type UsageRecord } from "./Usage";
 
 export type LlmMessage = { role: "user" | "assistant"; content: string | Array<ContentPart> };
 
@@ -28,6 +29,8 @@ export type LlmRequest = {
   messages: ReadonlyArray<LlmMessage>;
   /** A Standard Schema with JSON Schema support; see `forLlm`. */
   outputSchema?: ReturnType<typeof forLlm>;
+  /** Set by `Llm` when a `UsageSink` is in context; called once per model iteration that reports usage. */
+  onUsage?: (usage: UsageRecord) => void;
 };
 
 export class LlmClient extends Context.Service<
@@ -70,6 +73,20 @@ export class LlmClient extends Context.Service<
               messages: request.messages as Array<ModelMessage>,
               systemPrompts: [request.system],
               threadId: `opportunitist-${Date.now()}`,
+              middleware: request.onUsage
+                ? [
+                    {
+                      name: "usage",
+                      onUsage: (_ctx: unknown, u: { promptTokens: number; completionTokens: number; cost?: number }) =>
+                        request.onUsage?.({
+                          model: llmKey(entry),
+                          promptTokens: u.promptTokens,
+                          completionTokens: u.completionTokens,
+                          cost: typeof u.cost === "number" ? u.cost : null,
+                        }),
+                    },
+                  ]
+                : undefined,
             };
             if (request.outputSchema) return await chat({ ...base, outputSchema: request.outputSchema });
             const result = await chat({ ...base, stream: false });
@@ -123,7 +140,8 @@ export class Llm extends Context.Service<
       });
 
       const steps = Effect.fn("Llm.steps")(function* (task: LlmTask, raw: LlmRequest) {
-        const request = yield* sanitize(raw);
+        const sink = yield* Effect.serviceOption(UsageSink);
+        const request = { ...(yield* sanitize(raw)), onUsage: Option.isSome(sink) ? sink.value.record : undefined };
         const chain = yield* store.chain(task);
         return chain.map((entry) => ({
           key: llmKey(entry),
