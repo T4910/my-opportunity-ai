@@ -91,12 +91,14 @@ export function AppShell({ children }: { children: ReactNode }) {
               </Link>
             ))}
         </nav>
-        <div className="flex items-center gap-4">
-          <ThemeToggle />
-          <SignOut />
-        </div>
       </header>
       <main className="flex-1 py-6">{!hydrated ? null : token || isAuthRoute ? children : <SignIn />}</main>
+      {pathname === "/" && (
+        <footer className="flex items-center gap-4 border-t py-4">
+          <ThemeToggle />
+          <SignOut />
+        </footer>
+      )}
     </div>
   );
 }
