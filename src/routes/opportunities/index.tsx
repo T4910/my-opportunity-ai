@@ -47,7 +47,10 @@ function Opportunities() {
                 <div className="flex shrink-0 flex-wrap items-center gap-x-3 gap-y-1">
                   <Score score={o.score} verdict={o.verdict} />
                   <Deadline deadline={o.deadline} verified={o.deadlineVerified} />
-                  <StatusTag status={o.status} />
+                  {/* Own line on phones so every row looks the same. */}
+                  <span className="w-full sm:w-auto">
+                    <StatusTag status={o.status} />
+                  </span>
                 </div>
               </Link>
             </li>
