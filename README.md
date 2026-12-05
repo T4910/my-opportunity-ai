@@ -1,251 +1,69 @@
-Welcome to your new TanStack Start app!
+# Opportunitist
 
-# Getting Started
+A personal assistant that researches opportunities (jobs, internships, Masters/PhD
+places, scholarships, fellowships) you forward to it, scores your chances, drafts
+applications into Gmail and reminds you before deadlines. Telegram bot + a small
+web app, on free tiers.
 
-To run this application:
+- Design and decisions: [docs/DESIGN.md](docs/DESIGN.md)
+- Terms: [docs/GLOSSARY.md](docs/GLOSSARY.md)
+
+## Stack
+
+TanStack Start (web, on Vercel) · Convex (database, files, crons, webhooks) ·
+TanStack AI (models) · Effect v4 (services inside Convex actions) · grammY
+(Telegram) · Vite+ (`vp dev`, `vp check`, `vp test`).
+
+## Local development
 
 ```bash
 pnpm install
-pnpm dev
+pnpm dev:convex   # Convex dev deployment (first run asks you to log in / create a project)
+pnpm dev          # web app on http://localhost:3000
+pnpm test         # unit + Convex tests; no network, no model calls
+pnpm check        # format, lint (Oxlint + TanStack rules), types
 ```
 
-# Building For Production
+For a throwaway local backend with no Convex account:
+`CONVEX_AGENT_MODE=anonymous npx convex dev`.
 
-To build this application for production:
+## Configuration
+
+Set these on the Convex deployment (`npx convex env set NAME value`):
+
+| Variable                                                                                      | Notes                                                                |
+| --------------------------------------------------------------------------------------------- | -------------------------------------------------------------------- |
+| `SITE_URL`                                                                                    | Where the web app is served, e.g. `https://opportunitist.vercel.app` |
+| `OWNER_EMAIL`                                                                                 | The only Google account allowed to sign in                           |
+| `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET`                                                    | See "Google sign-in" below                                           |
+| `ENCRYPTION_KEY`                                                                              | `openssl rand -base64 32`                                            |
+| `TELEGRAM_BOT_TOKEN`                                                                          | From @BotFather                                                      |
+| `TELEGRAM_WEBHOOK_SECRET`                                                                     | Any random string, e.g. `openssl rand -hex 24`                       |
+| `TELEGRAM_OWNER_CHAT_ID`                                                                      | Your numeric chat id (message @userinfobot)                          |
+| `GEMINI_API_KEY`, `GROQ_API_KEY`, `OPENROUTER_API_KEY`, `OPENAI_API_KEY`, `ANTHROPIC_API_KEY` | Any subset; unset providers are skipped                              |
+| `TAVILY_API_KEY`, `JINA_API_KEY`, `FIRECRAWL_API_KEY`                                         | Any subset; Jina works keyless at low volume                         |
+
+The web app needs `VITE_CONVEX_URL` and `VITE_CONVEX_SITE_URL` (written to
+`.env.local` by `convex dev`; set them in Vercel for production).
+
+### Google sign-in
+
+1. In Google Cloud Console create a project, enable the **Gmail API**, and set the
+   OAuth consent screen's user type to **Personal** (only your account can sign in).
+   If Personal refuses the `gmail.compose` scope, publish the app as
+   _In production_ without verification instead (a one-time warning screen, and
+   refresh tokens do not expire after 7 days).
+2. Create an OAuth client of type _Web application_ with the redirect URI
+   `https://<deployment>.convex.site/auth/google/callback`.
+
+### Telegram
 
 ```bash
-pnpm build
+TELEGRAM_BOT_TOKEN=… TELEGRAM_WEBHOOK_SECRET=… CONVEX_SITE_URL=https://<deployment>.convex.site \
+  vpx scripts/set-telegram-webhook.ts
 ```
 
-## Styling
+## Deploying
 
-This project uses [Tailwind CSS](https://tailwindcss.com/) for styling.
-
-### Removing Tailwind CSS
-
-If you prefer not to use Tailwind CSS:
-
-1. Remove the demo pages in `src/routes/demo/`
-2. Replace the Tailwind import in `src/styles.css` with your own styles
-3. Remove `tailwindcss()` from the plugins array in `vite.config.ts`
-4. Remove `@tailwindcss/vite` and `tailwindcss` from `package.json`
-
-
-## Setting up Convex
-
-- Set the `VITE_CONVEX_URL` and `CONVEX_DEPLOYMENT` environment variables in your `.env.local`. (Or run `pnpm dlx convex init` to set them automatically.)
-- Run `pnpm dlx convex dev` to start the Convex server.
-
-
-# TanStack Chat Application
-
-Am example chat application built with TanStack Start, TanStack Store, and Claude AI.
-
-## .env Updates
-
-```env
-ANTHROPIC_API_KEY=your_anthropic_api_key
-```
-
-## ✨ Features
-
-### AI Capabilities
-- 🤖 Powered by Claude 3.5 Sonnet 
-- 📝 Rich markdown formatting with syntax highlighting
-- 🎯 Customizable system prompts for tailored AI behavior
-- 🔄 Real-time message updates and streaming responses (coming soon)
-
-### User Experience
-- 🎨 Modern UI with Tailwind CSS and Lucide icons
-- 🔍 Conversation management and history
-- 🔐 Secure API key management
-- 📋 Markdown rendering with code highlighting
-
-### Technical Features
-- 📦 Centralized state management with TanStack Store
-- 🔌 Extensible architecture for multiple AI providers
-- 🛠️ TypeScript for type safety
-
-## Architecture
-
-### Tech Stack
-- **Frontend Framework**: TanStack Start
-- **Routing**: TanStack Router
-- **State Management**: TanStack Store
-- **Styling**: Tailwind CSS
-- **AI Integration**: Anthropic's Claude API
-
-## Shadcn
-
-Add components using the latest version of [Shadcn](https://ui.shadcn.com/).
-
-```bash
-pnpm dlx shadcn@latest add button
-```
-
-
-## Deploy to Vercel
-
-1. Push this repo to GitHub, GitLab, or Bitbucket
-2. In Vercel, choose **Add New > Project** and import the repo
-3. Keep the detected TanStack Start framework settings
-4. Add production values from `.env.example` under **Settings > Environment Variables**
-5. Deploy
-
-Vercel runs the build script and deploys Nitro's output as Vercel Functions and
-static assets. The included `vercel.json` makes framework detection explicit.
-
-Variables prefixed with `VITE_` are included in the browser bundle. Keep secrets
-unprefixed so they remain server-only.
-
-
-
-## Routing
-
-This project uses [TanStack Router](https://tanstack.com/router) with file-based routing. Routes are managed as files in `src/routes`.
-
-### Adding A Route
-
-To add a new route to your application just add a new file in the `./src/routes` directory.
-
-TanStack will automatically generate the content of the route file for you.
-
-Now that you have two routes you can use a `Link` component to navigate between them.
-
-### Adding Links
-
-To use SPA (Single Page Application) navigation you will need to import the `Link` component from `@tanstack/react-router`.
-
-```tsx
-import { Link } from "@tanstack/react-router";
-```
-
-Then anywhere in your JSX you can use it like so:
-
-```tsx
-<Link to="/about">About</Link>
-```
-
-This will create a link that will navigate to the `/about` route.
-
-More information on the `Link` component can be found in the [Link documentation](https://tanstack.com/router/v1/docs/framework/react/api/router/linkComponent).
-
-### Using A Layout
-
-In the File Based Routing setup the layout is located in `src/routes/__root.tsx`. Anything you add to the root route will appear in all the routes. The route content will appear in the JSX where you render `{children}` in the `shellComponent`.
-
-Here is an example layout that includes a header:
-
-```tsx
-import { HeadContent, Scripts, createRootRoute } from '@tanstack/react-router'
-
-export const Route = createRootRoute({
-  head: () => ({
-    meta: [
-      { charSet: 'utf-8' },
-      { name: 'viewport', content: 'width=device-width, initial-scale=1' },
-      { title: 'My App' },
-    ],
-  }),
-  shellComponent: ({ children }) => (
-    <html lang="en">
-      <head>
-        <HeadContent />
-      </head>
-      <body>
-        <header>
-          <nav>
-            <Link to="/">Home</Link>
-            <Link to="/about">About</Link>
-          </nav>
-        </header>
-        {children}
-        <Scripts />
-      </body>
-    </html>
-  ),
-})
-```
-
-More information on layouts can be found in the [Layouts documentation](https://tanstack.com/router/latest/docs/framework/react/guide/routing-concepts#layouts).
-
-## Server Functions
-
-TanStack Start provides server functions that allow you to write server-side code that seamlessly integrates with your client components.
-
-```tsx
-import { createServerFn } from '@tanstack/react-start'
-
-const getServerTime = createServerFn({
-  method: 'GET',
-}).handler(async () => {
-  return new Date().toISOString()
-})
-
-// Use in a component
-function MyComponent() {
-  const [time, setTime] = useState('')
-  
-  useEffect(() => {
-    getServerTime().then(setTime)
-  }, [])
-  
-  return <div>Server time: {time}</div>
-}
-```
-
-## API Routes
-
-You can create API routes by using the `server` property in your route definitions:
-
-```tsx
-import { createFileRoute } from '@tanstack/react-router'
-import { json } from '@tanstack/react-start'
-
-export const Route = createFileRoute('/api/hello')({
-  server: {
-    handlers: {
-      GET: () => json({ message: 'Hello, World!' }),
-    },
-  },
-})
-```
-
-## Data Fetching
-
-There are multiple ways to fetch data in your application. You can use TanStack Query to fetch data from a server. But you can also use the `loader` functionality built into TanStack Router to load the data for a route before it's rendered.
-
-For example:
-
-```tsx
-import { createFileRoute } from '@tanstack/react-router'
-
-export const Route = createFileRoute('/people')({
-  loader: async () => {
-    const response = await fetch('https://swapi.dev/api/people')
-    return response.json()
-  },
-  component: PeopleComponent,
-})
-
-function PeopleComponent() {
-  const data = Route.useLoaderData()
-  return (
-    <ul>
-      {data.results.map((person) => (
-        <li key={person.name}>{person.name}</li>
-      ))}
-    </ul>
-  )
-}
-```
-
-Loaders simplify your data fetching logic dramatically. Check out more information in the [Loader documentation](https://tanstack.com/router/latest/docs/framework/react/guide/data-loading#loader-parameters).
-
-
-
-# Learn More
-
-You can learn more about all of the offerings from TanStack in the [TanStack documentation](https://tanstack.com).
-
-For TanStack Start specific documentation, visit [TanStack Start](https://tanstack.com/start).
+Vercel build command: `npx convex deploy --cmd 'pnpm build'` with
+`CONVEX_DEPLOY_KEY` set in Vercel.

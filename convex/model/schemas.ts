@@ -1,0 +1,103 @@
+/**
+ * Effect Schemas for everything a model returns.
+ *
+ * `forLlm` turns a schema into the Standard Schema + Standard JSON Schema
+ * object that TanStack AI's `chat({ outputSchema })` accepts: it converts it to
+ * JSON Schema for the provider and validates the reply with it.
+ *
+ * LLM-facing fields use `NullOr` rather than optional keys, because several
+ * providers' strict JSON modes require every property to be present.
+ */
+import { Schema } from "effect";
+
+export function forLlm<S extends Schema.Top & Schema.ConstraintDecoder<unknown>>(schema: S) {
+  return Schema.toStandardJSONSchemaV1(Schema.toStandardSchemaV1(schema));
+}
+
+const s = (description: string) => Schema.String.annotate({ description });
+const nullableString = (description: string) => Schema.NullOr(Schema.String).annotate({ description });
+
+export const OpportunityKind = Schema.Literals([
+  "job",
+  "internship",
+  "masters",
+  "phd",
+  "scholarship",
+  "fellowship",
+  "research",
+  "grant",
+  "conference",
+  "other",
+]);
+export type OpportunityKind = typeof OpportunityKind.Type;
+
+export const Candidate = Schema.Struct({
+  title: s("Name of the role, programme or award, as written"),
+  organization: s("Employer, university or funder. Empty string if not stated"),
+  kind: OpportunityKind,
+  urls: Schema.Array(Schema.String).annotate({ description: "Every URL that appears for this opportunity" }),
+  applyEmail: nullableString("Email address applications should be sent to, if stated"),
+  deadlineText: s("Deadline exactly as written, or empty string"),
+  deadlineIso: nullableString("Deadline as YYYY-MM-DD if a full date can be read, else null"),
+  notes: s("Anything else stated: eligibility, funding, location, required documents"),
+});
+export type Candidate = typeof Candidate.Type;
+
+export const Extraction = Schema.Struct({
+  isOpportunity: Schema.Boolean.annotate({
+    description: "False when the input is not about any opportunity (e.g. small talk or a question)",
+  }),
+  candidates: Schema.Array(Candidate),
+});
+export type Extraction = typeof Extraction.Type;
+
+export const ReportFact = Schema.Struct({
+  label: s("Short label, e.g. 'Eligibility: nationality', 'Funding', 'Language test'"),
+  value: s("What the page says, in one or two sentences"),
+  sourceUrl: nullableString("URL of the fetched page this was read on. Null if it came only from the user's input"),
+});
+
+export const ResearchReport = Schema.Struct({
+  title: s("Official name of the opportunity"),
+  organization: s("Official organisation name"),
+  kind: OpportunityKind,
+  summary: s("Two or three plain sentences: what it is and who it is for"),
+  location: s("City/country or 'Remote'; empty string if unknown"),
+  officialUrl: nullableString("Official page URL among the fetched pages, else null"),
+  deadlineIso: nullableString("Application deadline YYYY-MM-DD for the current or next cycle, else null"),
+  deadlineText: s("Deadline as written on the source, or empty string"),
+  deadlineSourceUrl: nullableString("Fetched page URL where the deadline was read, else null"),
+  cycleYear: Schema.NullOr(Schema.Int).annotate({ description: "Intake/cycle year, e.g. 2027" }),
+  funding: s("Funding/salary summary, or empty string"),
+  facts: Schema.Array(ReportFact),
+  requiredDocuments: Schema.Array(Schema.String),
+  applyMethod: Schema.Literals(["email", "googleForm", "portal", "unknown"]),
+  applyEmail: nullableString("Email to apply to, if the method is email"),
+  applyUrl: nullableString("Application form or portal URL"),
+  isOpen: Schema.NullOr(Schema.Boolean).annotate({
+    description: "Whether applications appear open now; null if unclear",
+  }),
+});
+export type ResearchReport = typeof ResearchReport.Type;
+
+export const AssessmentOutput = Schema.Struct({
+  requirements: Schema.Array(
+    Schema.Struct({
+      text: s("The requirement, as stated by the opportunity"),
+      kind: Schema.Literals(["hard", "soft"]),
+      status: Schema.Literals(["met", "unmet", "unknown"]),
+      note: s("Why, with reference to the profile"),
+    }),
+  ),
+  score: Schema.Int.annotate({ description: "0-100: the applicant's realistic chance" }),
+  reasons: Schema.Array(Schema.String).annotate({
+    description: "Why the score is not 100, most important first. Concrete and actionable",
+  }),
+  referral: Schema.Literals(["required", "helpful", "no", "unknown"]),
+  suggestedTrack: nullableString("Which CV track fits best (from the listed tracks), else null"),
+});
+export type AssessmentOutput = typeof AssessmentOutput.Type;
+
+export const SearchQueries = Schema.Struct({
+  queries: Schema.Array(Schema.String).annotate({ description: "Up to 3 web search queries, most useful first" }),
+});

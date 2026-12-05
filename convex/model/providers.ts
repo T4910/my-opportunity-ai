@@ -1,0 +1,112 @@
+/**
+ * Provider chains, error classification and cooldown rules. Pure.
+ */
+
+export type LlmTask = "vision" | "draft" | "extract" | "research" | "chat";
+export type ProviderName = "gemini" | "groq" | "openrouter" | "openai" | "anthropic";
+export type ChainEntry = { provider: ProviderName; model: string };
+
+export const LLM_TASKS: ReadonlyArray<LlmTask> = ["vision", "draft", "extract", "research", "chat"];
+export const PROVIDERS: ReadonlyArray<ProviderName> = ["gemini", "groq", "openrouter", "openai", "anthropic"];
+
+export const PROVIDER_KEY_ENV: Record<ProviderName, string> = {
+  gemini: "GEMINI_API_KEY",
+  groq: "GROQ_API_KEY",
+  openrouter: "OPENROUTER_API_KEY",
+  openai: "OPENAI_API_KEY",
+  anthropic: "ANTHROPIC_API_KEY",
+};
+
+/**
+ * Defaults used until the user edits a chain in /settings/providers. Model ids
+ * come from the installed TanStack AI adapters' model lists; which of them
+ * are free changes over time, which is why the chains are editable.
+ */
+export const DEFAULT_CHAINS: Record<LlmTask, ReadonlyArray<ChainEntry>> = {
+  vision: [
+    { provider: "gemini", model: "gemini-3.5-flash" },
+    { provider: "gemini", model: "gemini-2.5-flash" },
+    { provider: "openrouter", model: "nvidia/nemotron-3.5-super-vl:free" },
+  ],
+  draft: [
+    { provider: "gemini", model: "gemini-3.1-pro-preview" },
+    { provider: "gemini", model: "gemini-3.5-flash" },
+    { provider: "groq", model: "openai/gpt-oss-120b" },
+  ],
+  extract: [
+    { provider: "groq", model: "openai/gpt-oss-120b" },
+    { provider: "gemini", model: "gemini-3.5-flash-lite" },
+    { provider: "openrouter", model: "google/gemma-4-31b-it:free" },
+  ],
+  research: [
+    { provider: "gemini", model: "gemini-3.5-flash" },
+    { provider: "groq", model: "openai/gpt-oss-120b" },
+    { provider: "openrouter", model: "google/gemma-4-31b-it:free" },
+  ],
+  chat: [
+    { provider: "gemini", model: "gemini-3.1-pro-preview" },
+    { provider: "gemini", model: "gemini-3.5-flash" },
+    { provider: "groq", model: "openai/gpt-oss-120b" },
+  ],
+};
+
+export const llmKey = (entry: ChainEntry) => `llm:${entry.provider}:${entry.model}`;
+
+export type FailureKind = "rateLimit" | "dailyQuota" | "auth" | "badRequest" | "transient" | "unknown";
+
+/** Classify a provider error from its status and message. */
+export function classifyFailure(error: unknown): {
+  kind: FailureKind;
+  status: number | null;
+  message: string;
+  retryAfterMs: number | null;
+} {
+  const record = typeof error === "object" && error !== null ? (error as Record<string, unknown>) : {};
+  const message = error instanceof Error ? error.message : typeof error === "string" ? error : JSON.stringify(error);
+  const rawStatus =
+    record.status ?? record.statusCode ?? (record.response as Record<string, unknown> | undefined)?.status;
+  const statusFromMessage = /\b(4\d\d|5\d\d)\b/.exec(message)?.[1];
+  const status = typeof rawStatus === "number" ? rawStatus : statusFromMessage ? Number(statusFromMessage) : null;
+  const retryAfterSeconds = /retry(?:[- ]after|Delay)?["':\s]*(\d+(?:\.\d+)?)\s*s/i.exec(message)?.[1];
+  const retryAfterMs = retryAfterSeconds ? Math.ceil(Number(retryAfterSeconds) * 1000) : null;
+  const lower = message.toLowerCase();
+
+  let kind: FailureKind = "unknown";
+  if (/per.?day|daily|requests per day|rpd|free.?tier.*exhausted|quota exceeded for metric.*per_day/.test(lower))
+    kind = "dailyQuota";
+  else if (status === 429 || /rate.?limit|resource_exhausted|too many requests|quota/.test(lower)) kind = "rateLimit";
+  else if (status === 401 || status === 403 || /api key|unauthori[sz]ed|permission denied|invalid.*key/.test(lower))
+    kind = "auth";
+  else if (status === 400 || status === 404 || status === 422) kind = "badRequest";
+  else if (
+    (status !== null && status >= 500) ||
+    /timeout|timed out|econnreset|fetch failed|network|overloaded|unavailable/.test(lower)
+  )
+    kind = "transient";
+  return { kind, status, message: message.slice(0, 500), retryAfterMs };
+}
+
+const MINUTE = 60_000;
+
+/** When a failing entry may be tried again, or null for no cooldown. */
+export function cooldownUntil(kind: FailureKind, now: number, retryAfterMs: number | null): number | null {
+  switch (kind) {
+    case "rateLimit":
+      return now + Math.min(Math.max(retryAfterMs ?? MINUTE, 5_000), 15 * MINUTE);
+    case "dailyQuota": {
+      const midnight = new Date(now);
+      midnight.setUTCHours(24, 0, 0, 0);
+      return midnight.getTime();
+    }
+    case "auth":
+      return now + 30 * MINUTE;
+    case "transient":
+      return now + MINUTE;
+    default:
+      return null;
+  }
+}
+
+export function monthKey(now: number): string {
+  return new Date(now).toISOString().slice(0, 7);
+}

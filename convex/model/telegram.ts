@@ -1,0 +1,218 @@
+/**
+ * Parsing Telegram updates and formatting replies. Pure.
+ *
+ * Replies use Telegram's HTML parse mode, so every interpolated value goes
+ * through `escapeHtml`.
+ */
+import { escapeHtml, extractUrls, truncate } from "./text";
+
+export type InlineButton = { text: string; callback_data?: string; url?: string };
+export type OutgoingMessage = { text: string; buttons: Array<Array<InlineButton>> };
+
+type TgUser = { id: number };
+type TgChat = { id: number };
+type TgPhotoSize = { file_id: string; width: number; height: number; file_size?: number };
+type TgMessage = {
+  message_id: number;
+  chat: TgChat;
+  from?: TgUser;
+  text?: string;
+  caption?: string;
+  photo?: Array<TgPhotoSize>;
+  document?: { file_id: string; mime_type?: string; file_name?: string };
+  forward_origin?: unknown;
+};
+export type TgUpdate = {
+  update_id: number;
+  message?: TgMessage;
+  edited_message?: TgMessage;
+  callback_query?: { id: string; from: TgUser; data?: string; message?: { message_id: number; chat: TgChat } };
+};
+
+export type Command =
+  | { name: "start" | "help" | "due" | "list" | "providers" | "compact" | "memory" | "chat" | "new" }
+  | { name: "skip" | "applied"; id: string };
+
+export type Inbound =
+  | { type: "command"; chatId: number; command: Command }
+  | { type: "intake"; chatId: number; text: string; imageFileId: string | null }
+  | { type: "chat"; chatId: number; text: string }
+  | { type: "callback"; chatId: number; callbackId: string; action: CallbackAction }
+  | { type: "ignored"; chatId: number | null; reason: string };
+
+export type CallbackAction =
+  | { kind: "skip" | "applied" | "draft"; opportunityId: string }
+  | { kind: "memory"; suggestionId: string; accept: boolean };
+
+const COMMANDS = new Set(["start", "help", "due", "list", "providers", "compact", "memory", "chat", "new"]);
+
+export function parseCommand(text: string): Command | null {
+  const match = /^\/([a-z]+)(?:@\w+)?(?:\s+(.*))?$/is.exec(text.trim());
+  if (!match) return null;
+  const name = match[1]!.toLowerCase();
+  const arg = match[2]?.trim() ?? "";
+  if ((name === "skip" || name === "applied") && arg) return { name, id: arg };
+  if (COMMANDS.has(name)) return { name } as Command;
+  return null;
+}
+
+export function parseCallback(data: string): CallbackAction | null {
+  const [kind, id, extra] = data.split(":");
+  if (!id) return null;
+  if (kind === "skip" || kind === "applied" || kind === "draft") return { kind, opportunityId: id };
+  if (kind === "mem" && (extra === "y" || extra === "n"))
+    return { kind: "memory", suggestionId: id, accept: extra === "y" };
+  return null;
+}
+
+/**
+ * Looks like an opportunity? Links, forwards, photos and long pasted posts go
+ * to intake; short conversational messages go to the general chat.
+ */
+export function looksLikeOpportunity(text: string, forwarded: boolean): boolean {
+  if (forwarded) return true;
+  if (extractUrls(text).length > 0) return true;
+  const signals =
+    /\b(apply|application|deadline|scholarship|fellowship|internship|vacancy|hiring|job|role|position|phd|masters|msc|funded|stipend|grant|send (your )?cv|resume)\b/i;
+  return text.length >= 280 || (text.length >= 60 && signals.test(text));
+}
+
+export function parseUpdate(update: TgUpdate): Inbound {
+  if (update.callback_query) {
+    const cq = update.callback_query;
+    const chatId = cq.message?.chat.id ?? cq.from.id;
+    const action = cq.data ? parseCallback(cq.data) : null;
+    if (!action) return { type: "ignored", chatId, reason: "unknown callback" };
+    return { type: "callback", chatId, callbackId: cq.id, action };
+  }
+  const message = update.message ?? update.edited_message;
+  if (!message) return { type: "ignored", chatId: null, reason: "unsupported update" };
+  const chatId = message.chat.id;
+  const text = (message.text ?? message.caption ?? "").trim();
+
+  const photo = message.photo?.length ? message.photo[message.photo.length - 1]! : null;
+  const imageDoc = message.document?.mime_type?.startsWith("image/") ? message.document : null;
+  const imageFileId = photo?.file_id ?? imageDoc?.file_id ?? null;
+  if (imageFileId) return { type: "intake", chatId, text, imageFileId };
+
+  if (!text) return { type: "ignored", chatId, reason: "empty message" };
+  const command = parseCommand(text);
+  if (command) return { type: "command", chatId, command };
+  if (text.startsWith("/")) return { type: "ignored", chatId, reason: "unknown command" };
+  if (looksLikeOpportunity(text, message.forward_origin !== undefined)) {
+    return { type: "intake", chatId, text, imageFileId: null };
+  }
+  return { type: "chat", chatId, text };
+}
+
+// ---- formatting --------------------------------------------------------
+
+export type OpportunityCard = {
+  id: string;
+  title: string;
+  organization: string;
+  score: number | null;
+  verdict: string | null;
+  reasons: ReadonlyArray<string>;
+  deadline: number | null;
+  deadlineVerified: boolean;
+  deadlineText: string;
+  referral: string | null;
+};
+
+const VERDICT_ICON: Record<string, string> = { strong: "🟢", possible: "🟡", unlikely: "🟠", ineligible: "🔴" };
+
+export function formatDate(ms: number): string {
+  return new Date(ms).toLocaleDateString("en-GB", {
+    day: "numeric",
+    month: "short",
+    year: "numeric",
+    timeZone: "Africa/Lagos",
+  });
+}
+
+export function daysUntil(deadline: number, now: number): number {
+  const day = 24 * 60 * 60 * 1000;
+  const lagos = (ms: number) => Math.floor((ms + 60 * 60 * 1000) / day);
+  return lagos(deadline) - lagos(now);
+}
+
+export function deadlineLabel(
+  card: Pick<OpportunityCard, "deadline" | "deadlineVerified" | "deadlineText">,
+  now: number,
+): string {
+  if (card.deadline === null)
+    return card.deadlineText ? `deadline “${escapeHtml(truncate(card.deadlineText, 40))}” ⚠️` : "deadline unknown ⚠️";
+  const days = daysUntil(card.deadline, now);
+  const when = days < 0 ? "closed" : days === 0 ? "today" : days === 1 ? "tomorrow" : `in ${days} days`;
+  return `due ${formatDate(card.deadline)} (${when})${card.deadlineVerified ? "" : " ⚠️ unverified"}`;
+}
+
+/** `siteUrl` may be empty when SITE_URL is unset; the link button is then left out. */
+export function opportunityButtons(id: string, siteUrl: string): Array<Array<InlineButton>> {
+  const first: Array<InlineButton> = [{ text: "✉️ Draft email", callback_data: `draft:${id}` }];
+  if (siteUrl) first.push({ text: "📋 Apply page", url: `${siteUrl}/opportunities/${id}` });
+  return [
+    first,
+    [
+      { text: "⏭ Skip", callback_data: `skip:${id}` },
+      { text: "✅ Mark applied", callback_data: `applied:${id}` },
+    ],
+  ];
+}
+
+export function formatRunResult(
+  cards: ReadonlyArray<OpportunityCard>,
+  siteUrl: string,
+  now: number,
+): Array<OutgoingMessage> {
+  if (cards.length === 0) {
+    return [
+      { text: "I couldn't find an opportunity in that. Send the post text, a link or a screenshot.", buttons: [] },
+    ];
+  }
+  const ranked = [...cards].sort((a, b) => (b.score ?? -1) - (a.score ?? -1));
+  const eligible = ranked.filter((c) => c.verdict !== "ineligible");
+  const ineligible = ranked.filter((c) => c.verdict === "ineligible");
+  const messages: Array<OutgoingMessage> = eligible.map((card) => ({
+    text: formatCard(card, now),
+    buttons: opportunityButtons(card.id, siteUrl),
+  }));
+  if (ineligible.length) {
+    const lines = ineligible.map(
+      (c) => `🔴 <b>${escapeHtml(c.title)}</b> — ${escapeHtml(truncate(c.reasons[0] ?? "not eligible", 140))}`,
+    );
+    messages.push({ text: `<b>Not eligible (${ineligible.length})</b>\n${lines.join("\n")}`, buttons: [] });
+  }
+  return messages;
+}
+
+export function formatCard(card: OpportunityCard, now: number): string {
+  const icon = card.verdict ? (VERDICT_ICON[card.verdict] ?? "⚪") : "⚪";
+  const header = `${icon} <b>${escapeHtml(card.title)}</b>${card.organization ? ` — ${escapeHtml(card.organization)}` : ""}`;
+  const score = card.score === null ? "not scored" : `<code>${card.score}/100</code> ${card.verdict ?? ""}`;
+  const reasons = card.reasons.slice(0, 3).map((r) => `• ${escapeHtml(truncate(r, 180))}`);
+  const referral =
+    card.referral === "required"
+      ? "\n🤝 Referral required"
+      : card.referral === "helpful"
+        ? "\n🤝 A referral would help"
+        : "";
+  return (
+    [header, `${score} · ${deadlineLabel(card, now)}`, ...(reasons.length ? ["Why not 100:", ...reasons] : [])].join(
+      "\n",
+    ) + referral
+  );
+}
+
+export const HELP_TEXT = [
+  "<b>Send me</b> a job post, a link, a forwarded message or a screenshot and I'll research it and score your chances.",
+  "Anything else goes to the general chat, which knows your profile.",
+  "",
+  "/due — deadlines in the next 14 days",
+  "/list — open opportunities",
+  "/skip &lt;id&gt; · /applied &lt;id&gt;",
+  "/providers — which models are cooling down",
+  "/new — start a new chat thread · /compact — summarise this thread",
+  "/memory — pending things I'd remember about you",
+].join("\n");

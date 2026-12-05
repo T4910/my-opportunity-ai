@@ -1,0 +1,87 @@
+/**
+ * One intake run end to end, including the Telegram conversation around it:
+ * "Researching…" → result cards, or "❌ Failed: reason".
+ *
+ * Storage and run bookkeeping are passed in as `RunIo`, so tests can drive the
+ * whole flow without Convex.
+ */
+import { Cause, Clock, Effect } from "effect";
+import type { Doc, Id } from "../_generated/dataModel";
+import { formatRunResult, type OutgoingMessage } from "../model/telegram";
+import { escapeHtml, truncate } from "../model/text";
+import { Notifier } from "../services/Notifier";
+import { runIntake } from "./intake";
+
+export type RunIo = {
+  siteUrl: string;
+  /** Saves a downloaded Telegram image and returns its storage id. */
+  storeImage(bytes: Uint8Array, mimeType: string): Effect.Effect<Id<"_storage">, Error>;
+  /** Reads an image the web client uploaded. */
+  readImage(storageId: Id<"_storage">): Effect.Effect<{ base64: string; mimeType: string }, Error>;
+  finish(result: {
+    status: "done" | "failed";
+    opportunityIds: Array<Id<"opportunities">>;
+    error: string | null;
+  }): Effect.Effect<void, Error>;
+};
+
+export const STARTED_MESSAGE: OutgoingMessage = {
+  text: "⏳ Got it — researching. I'll message you when it's done.",
+  buttons: [],
+};
+
+export const processIntakeRun = Effect.fn("processIntakeRun")(function* (run: Doc<"runs">, io: RunIo) {
+  const notifier = yield* Notifier;
+  const chatId = run.telegramChatId;
+  const notify = (message: OutgoingMessage) =>
+    chatId === null
+      ? Effect.void
+      : notifier.send(chatId, message).pipe(Effect.catch((e) => Effect.logError(`telegram send failed: ${e.message}`)));
+
+  const work = Effect.gen(function* () {
+    yield* notify(STARTED_MESSAGE);
+
+    let image: { base64: string; mimeType: string } | null = null;
+    let imageStorageId = run.input.imageStorageId;
+    if (run.input.telegramFileId) {
+      const file = yield* notifier.downloadFile(run.input.telegramFileId);
+      imageStorageId = yield* io.storeImage(file.bytes, file.mimeType);
+      image = { base64: file.base64, mimeType: file.mimeType };
+    } else if (imageStorageId) {
+      image = yield* io.readImage(imageStorageId);
+    }
+
+    const result = yield* runIntake({ text: run.input.text, image, source: run.source, imageStorageId });
+    yield* io.finish({
+      status: "done",
+      opportunityIds: result.cards.map((c) => c.id as Id<"opportunities">),
+      error: result.failures.length ? result.failures.join("\n") : null,
+    });
+
+    const now = yield* Clock.currentTimeMillis;
+    for (const message of formatRunResult(result.cards, io.siteUrl, now)) yield* notify(message);
+    if (result.failures.length) {
+      yield* notify({
+        text: `⚠️ Research failed for ${result.failures.length} item(s); they were saved unscored:\n${escapeHtml(truncate(result.failures.join("\n"), 800))}`,
+        buttons: [],
+      });
+    }
+    return result;
+  });
+
+  // catchCause, not catch: a defect (a bug) must also end the run and tell
+  // the user, or the run would stay "running" forever.
+  return yield* work.pipe(
+    Effect.catchCause((cause) =>
+      Effect.gen(function* () {
+        const error = Cause.squash(cause);
+        const reason = error instanceof Error && error.message ? error.message : Cause.pretty(cause);
+        yield* io
+          .finish({ status: "failed", opportunityIds: [], error: reason })
+          .pipe(Effect.catch((e) => Effect.logError(`could not mark run failed: ${e.message}`)));
+        yield* notify({ text: `❌ Failed: ${escapeHtml(truncate(reason, 600))}`, buttons: [] });
+        return null;
+      }),
+    ),
+  );
+});

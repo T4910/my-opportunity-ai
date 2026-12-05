@@ -6,10 +6,13 @@
     "#/*": "./src/*"
   },
   "scripts": {
-    "dev": "vite dev --port 3000",
-    "generate-routes": "vite build",
-    "build": "vite build",
-    "preview": "vite preview"
+    "dev": "vp dev --port 3000",
+    "dev:convex": "convex dev",
+    "build": "vp build",
+    "preview": "vp preview",
+    "check": "vp check",
+    "test": "vp test run",
+    "typecheck": "tsc --noEmit -p tsconfig.json"
   },
   "dependencies": {
     "@convex-dev/react-query": "0.1.0",
@@ -39,6 +42,7 @@
     "clsx": "^2.1.1",
     "cn": "^0.5.2",
     "convex": "1.51.1",
+    "convex-helpers": "^0.1.138",
     "effect": "4.2.0",
     "grammy": "1.48.0",
     "highlight.js": "^11.11.1",
@@ -66,16 +70,7 @@
     "@vitejs/plugin-react": "^6.0.1",
     "convex-test": "^0.0.76",
     "typescript": "^6.0.2",
-    "vite": "^8.0.0",
-    "vite-plus": "1.9.0",
-    "vitest": "^5.1.2"
-  },
-  "pnpm": {
-    "onlyBuiltDependencies": [
-      "esbuild",
-      "lightningcss",
-      "@google/genai",
-      "protobufjs"
-    ]
+    "vite": "catalog:",
+    "vite-plus": "catalog:"
   }
 }

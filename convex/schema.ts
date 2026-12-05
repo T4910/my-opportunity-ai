@@ -1,14 +1,414 @@
-import { defineSchema, defineTable } from 'convex/server'
-import { v } from 'convex/values'
+import { defineSchema, defineTable } from "convex/server";
+import { v } from "convex/values";
+
+export const opportunityKind = v.union(
+  v.literal("job"),
+  v.literal("internship"),
+  v.literal("masters"),
+  v.literal("phd"),
+  v.literal("scholarship"),
+  v.literal("fellowship"),
+  v.literal("research"),
+  v.literal("grant"),
+  v.literal("conference"),
+  v.literal("other"),
+);
+
+export const opportunityStatus = v.union(
+  v.literal("captured"),
+  v.literal("researched"),
+  v.literal("assessed"),
+  v.literal("preparing"),
+  v.literal("applied"),
+  v.literal("interviewing"),
+  v.literal("outcome"),
+  v.literal("skipped"),
+);
+
+export const outcome = v.union(v.literal("accepted"), v.literal("rejected"), v.literal("expired"));
+
+export const fact = v.object({
+  label: v.string(),
+  value: v.string(),
+  sourceUrl: v.union(v.string(), v.null()),
+  verified: v.boolean(),
+});
+
+export const requirement = v.object({
+  text: v.string(),
+  kind: v.union(v.literal("hard"), v.literal("soft")),
+  status: v.union(v.literal("met"), v.literal("unmet"), v.literal("unknown")),
+  note: v.string(),
+});
+
+export const assessment = v.object({
+  score: v.number(),
+  verdict: v.union(v.literal("strong"), v.literal("possible"), v.literal("unlikely"), v.literal("ineligible")),
+  reasons: v.array(v.string()),
+  requirements: v.array(requirement),
+  referral: v.union(v.literal("required"), v.literal("helpful"), v.literal("no"), v.literal("unknown")),
+  suggestedTrack: v.union(v.string(), v.null()),
+  assessedAt: v.number(),
+});
+
+export const applyMethod = v.object({
+  type: v.union(v.literal("email"), v.literal("googleForm"), v.literal("portal"), v.literal("unknown")),
+  email: v.union(v.string(), v.null()),
+  url: v.union(v.string(), v.null()),
+});
+
+export const applyField = v.object({
+  field: v.string(),
+  answer: v.string(),
+  googleEntryId: v.union(v.string(), v.null()),
+});
+
+export const intakeSource = v.union(v.literal("telegram"), v.literal("web"), v.literal("discovery"), v.literal("chat"));
+
+export const documentKind = v.union(
+  v.literal("cv"),
+  v.literal("transcript"),
+  v.literal("degree"),
+  v.literal("certificate"),
+  v.literal("referenceLetter"),
+  v.literal("project"),
+  v.literal("paper"),
+  v.literal("nysc"),
+  v.literal("generated"),
+  v.literal("other"),
+);
+
+export const llmTask = v.union(
+  v.literal("vision"),
+  v.literal("draft"),
+  v.literal("extract"),
+  v.literal("research"),
+  v.literal("chat"),
+);
+
+export const providerName = v.union(
+  v.literal("gemini"),
+  v.literal("groq"),
+  v.literal("openrouter"),
+  v.literal("openai"),
+  v.literal("anthropic"),
+);
+
+const education = v.object({
+  institution: v.string(),
+  degree: v.string(),
+  field: v.string(),
+  classOfDegree: v.string(),
+  cgpa: v.union(v.number(), v.null()),
+  cgpaScale: v.union(v.number(), v.null()),
+  startYear: v.union(v.number(), v.null()),
+  endYear: v.union(v.number(), v.null()),
+});
+
+const testScore = v.object({
+  name: v.string(),
+  status: v.union(v.literal("taken"), v.literal("planned"), v.literal("none")),
+  score: v.string(),
+  date: v.string(),
+  expiry: v.string(),
+});
+
+const experience = v.object({
+  organization: v.string(),
+  role: v.string(),
+  start: v.string(),
+  end: v.string(),
+  summary: v.string(),
+});
+
+const publication = v.object({
+  title: v.string(),
+  venue: v.string(),
+  year: v.union(v.number(), v.null()),
+  url: v.string(),
+});
+
+const award = v.object({
+  title: v.string(),
+  year: v.union(v.number(), v.null()),
+  detail: v.string(),
+});
+
+export const profileFields = {
+  fullName: v.string(),
+  headline: v.string(),
+  summary: v.string(),
+  email: v.string(),
+  nationality: v.string(),
+  currentCountry: v.string(),
+  passportExpiry: v.string(),
+  // Sensitive: never sent to a model. See convex/model/placeholders.ts.
+  phone: v.string(),
+  dateOfBirth: v.string(),
+  passportNumber: v.string(),
+  address: v.string(),
+  education: v.array(education),
+  tests: v.array(testScore),
+  experience: v.array(experience),
+  skills: v.array(v.string()),
+  publications: v.array(publication),
+  awards: v.array(award),
+  nyscStatus: v.string(),
+  preferences: v.object({
+    countries: v.array(v.string()),
+    fields: v.array(v.string()),
+    kinds: v.array(opportunityKind),
+    fundedOnly: v.boolean(),
+    earliestStart: v.string(),
+    willingToRelocate: v.boolean(),
+  }),
+  links: v.object({
+    portfolio: v.string(),
+    blog: v.string(),
+    github: v.string(),
+    linkedin: v.string(),
+    scholar: v.string(),
+  }),
+  styleTraits: v.array(v.string()),
+};
 
 export default defineSchema({
-  products: defineTable({
+  // ---- auth -------------------------------------------------------------
+  sessions: defineTable({
+    tokenHash: v.string(),
+    expiresAt: v.number(),
+  }).index("by_tokenHash", ["tokenHash"]),
+
+  oauthStates: defineTable({
+    state: v.string(),
+    returnTo: v.string(),
+    expiresAt: v.number(),
+  }).index("by_state", ["state"]),
+
+  googleAccount: defineTable({
+    email: v.string(),
+    refreshTokenEnc: v.string(),
+    scope: v.string(),
+    updatedAt: v.number(),
+  }),
+
+  // ---- vault ------------------------------------------------------------
+  profile: defineTable(profileFields),
+
+  referees: defineTable({
+    name: v.string(),
     title: v.string(),
-    imageId: v.string(),
-    price: v.number(),
+    organization: v.string(),
+    relationship: v.string(),
+    email: v.string(), // sensitive
+    phone: v.string(), // sensitive
+    notes: v.string(),
   }),
-  todos: defineTable({
+
+  documents: defineTable({
+    storageId: v.id("_storage"),
+    kind: documentKind,
+    title: v.string(),
+    track: v.union(v.string(), v.null()),
+    fileName: v.string(),
+    mimeType: v.string(),
+    size: v.number(),
+    text: v.union(v.string(), v.null()),
+    summary: v.union(v.string(), v.null()),
+  }).index("by_kind", ["kind"]),
+
+  stories: defineTable({
+    title: v.string(),
+    prompt: v.string(),
+    situation: v.string(),
+    task: v.string(),
+    action: v.string(),
+    result: v.string(),
+    tags: v.array(v.string()),
+  }),
+
+  linkedSources: defineTable({
+    url: v.string(),
+    kind: v.union(
+      v.literal("portfolio"),
+      v.literal("blog"),
+      v.literal("github"),
+      v.literal("linkedin"),
+      v.literal("scholar"),
+      v.literal("other"),
+    ),
+    status: v.union(v.literal("pending"), v.literal("ok"), v.literal("failed")),
+    summary: v.union(v.string(), v.null()),
+    error: v.union(v.string(), v.null()),
+    lastFetchedAt: v.union(v.number(), v.null()),
+  }).index("by_url", ["url"]),
+
+  writingSamples: defineTable({
+    sourceId: v.union(v.id("linkedSources"), v.null()),
+    title: v.string(),
+    url: v.union(v.string(), v.null()),
     text: v.string(),
-    completed: v.boolean(),
+  }).index("by_source", ["sourceId"]),
+
+  // ---- opportunities ------------------------------------------------------
+  opportunities: defineTable({
+    title: v.string(),
+    organization: v.string(),
+    kind: opportunityKind,
+    status: opportunityStatus,
+    outcome: v.union(outcome, v.null()),
+    summary: v.string(),
+    location: v.string(),
+    officialUrl: v.union(v.string(), v.null()),
+    deadline: v.union(v.number(), v.null()),
+    deadlineText: v.string(),
+    deadlineVerified: v.boolean(),
+    cycleYear: v.union(v.number(), v.null()),
+    funding: v.string(),
+    facts: v.array(fact),
+    requiredDocuments: v.array(v.string()),
+    applyMethod: applyMethod,
+    assessment: v.union(assessment, v.null()),
+    sources: v.array(v.string()),
+    dedupeKey: v.string(),
+    intake: v.object({
+      source: intakeSource,
+      text: v.string(),
+      imageStorageId: v.union(v.id("_storage"), v.null()),
+    }),
+    applySheet: v.array(applyField),
+    prefilledFormUrl: v.union(v.string(), v.null()),
+    gmailDraftId: v.union(v.string(), v.null()),
+    draft: v.union(
+      v.object({
+        to: v.string(),
+        subject: v.string(),
+        body: v.string(),
+        attachmentIds: v.array(v.id("documents")),
+        flags: v.array(v.string()),
+        createdAt: v.number(),
+      }),
+      v.null(),
+    ),
+    appliedAt: v.union(v.number(), v.null()),
+    statusChangedAt: v.number(),
+    followUpSentAt: v.union(v.number(), v.null()),
+  })
+    .index("by_dedupeKey", ["dedupeKey"])
+    .index("by_officialUrl", ["officialUrl"])
+    .index("by_status", ["status"])
+    .index("by_deadline", ["deadline"]),
+
+  runs: defineTable({
+    kind: v.union(
+      v.literal("intake"),
+      v.literal("reminders"),
+      v.literal("discovery"),
+      v.literal("draft"),
+      v.literal("ingestSource"),
+      v.literal("chat"),
+    ),
+    status: v.union(v.literal("queued"), v.literal("running"), v.literal("done"), v.literal("failed")),
+    source: intakeSource,
+    input: v.object({
+      text: v.string(),
+      imageStorageId: v.union(v.id("_storage"), v.null()),
+      telegramFileId: v.union(v.string(), v.null()),
+    }),
+    telegramChatId: v.union(v.number(), v.null()),
+    opportunityIds: v.array(v.id("opportunities")),
+    error: v.union(v.string(), v.null()),
+    startedAt: v.union(v.number(), v.null()),
+    finishedAt: v.union(v.number(), v.null()),
+  }).index("by_status", ["status"]),
+
+  telegramUpdates: defineTable({
+    updateId: v.number(),
+  }).index("by_updateId", ["updateId"]),
+
+  // ---- providers --------------------------------------------------------
+  providerChains: defineTable({
+    task: llmTask,
+    entries: v.array(v.object({ provider: providerName, model: v.string() })),
+  }).index("by_task", ["task"]),
+
+  cooldowns: defineTable({
+    key: v.string(), // e.g. "llm:gemini:gemini-2.5-flash", "search:tavily"
+    until: v.number(),
+    reason: v.string(),
+  }).index("by_key", ["key"]),
+
+  usage: defineTable({
+    key: v.string(),
+    month: v.string(), // YYYY-MM
+    calls: v.number(),
+    failures: v.number(),
+    lastError: v.union(v.string(), v.null()),
+    lastUsedAt: v.number(),
+  }).index("by_key_month", ["key", "month"]),
+
+  pageCache: defineTable({
+    url: v.string(),
+    text: v.string(),
+    title: v.string(),
+    via: v.string(),
+    fetchedAt: v.number(),
+  }).index("by_url", ["url"]),
+
+  // ---- reminders --------------------------------------------------------
+  settings: defineTable({
+    reminderOffsets: v.array(v.number()),
+    reminderHourUtc: v.number(),
+    digestWeekday: v.number(), // 0 = Sunday
+    followUpDays: v.number(),
   }),
-})
+
+  reminderLog: defineTable({
+    opportunityId: v.id("opportunities"),
+    offset: v.number(),
+    deadline: v.number(),
+    sentAt: v.number(),
+  }).index("by_opportunity_offset", ["opportunityId", "offset"]),
+
+  // ---- chat -------------------------------------------------------------
+  chatThreads: defineTable({
+    title: v.string(),
+    channel: v.union(v.literal("web"), v.literal("telegram")),
+    summary: v.union(v.string(), v.null()),
+    summarizedThrough: v.union(v.number(), v.null()),
+    updatedAt: v.number(),
+  }).index("by_channel_updatedAt", ["channel", "updatedAt"]),
+
+  chatMessages: defineTable({
+    threadId: v.id("chatThreads"),
+    role: v.union(v.literal("user"), v.literal("assistant")),
+    content: v.string(),
+    pending: v.boolean(),
+    error: v.union(v.string(), v.null()),
+  }).index("by_thread", ["threadId"]),
+
+  memorySuggestions: defineTable({
+    threadId: v.union(v.id("chatThreads"), v.null()),
+    kind: v.union(
+      v.literal("story"),
+      v.literal("skill"),
+      v.literal("test"),
+      v.literal("award"),
+      v.literal("experience"),
+      v.literal("note"),
+    ),
+    summary: v.string(),
+    payload: v.string(), // JSON, validated on accept
+    status: v.union(v.literal("pending"), v.literal("accepted"), v.literal("rejected")),
+  }).index("by_status", ["status"]),
+
+  // ---- discovery --------------------------------------------------------
+  watchSources: defineTable({
+    url: v.string(),
+    label: v.string(),
+    active: v.boolean(),
+    lastCheckedAt: v.union(v.number(), v.null()),
+    lastError: v.union(v.string(), v.null()),
+    seenKeys: v.array(v.string()),
+  }),
+});

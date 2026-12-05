@@ -1,0 +1,243 @@
+import { describe, expect, it } from "vite-plus/test";
+import { canonicalUrl, dedupeKey, extractUrls, htmlToText, parseDeadline } from "./text";
+import { finalizeAssessment, rankResults, verifyCitations } from "./research";
+import { classifyFailure, cooldownUntil } from "./providers";
+import {
+  daysUntil,
+  formatCard,
+  formatRunResult,
+  looksLikeOpportunity,
+  parseCallback,
+  parseCommand,
+  parseUpdate,
+} from "./telegram";
+import type { AssessmentOutput, ResearchReport } from "./schemas";
+
+describe("text", () => {
+  it("canonicalises URLs for dedupe", () => {
+    expect(canonicalUrl("http://WWW.Example.org/apply/?utm_source=ig&id=4#top")).toBe("https://example.org/apply?id=4");
+    expect(canonicalUrl("mailto:a@b.c")).toBeNull();
+    expect(canonicalUrl("not a url")).toBeNull();
+  });
+
+  it("extracts URLs without trailing punctuation", () => {
+    expect(extractUrls("Apply at https://a.org/x. Or (https://b.org/y)!")).toEqual([
+      "https://a.org/x",
+      "https://b.org/y",
+    ]);
+  });
+
+  it("builds the same dedupe key for cosmetic variations", () => {
+    const a = dedupeKey({ title: "The Chevening Scholarship", organization: "UK Government", cycleYear: 2027 });
+    const b = dedupeKey({ title: "chevening  scholarship!", organization: "uk government", cycleYear: 2027 });
+    expect(a).toBe(b);
+  });
+
+  it("turns HTML into readable text", () => {
+    const { title, text } = htmlToText(
+      "<html><head><title>Apply &amp; win</title><script>x()</script></head><body><nav>menu</nav><p>Deadline: 1 March</p><ul><li>CV</li></ul></body></html>",
+    );
+    expect(title).toBe("Apply & win");
+    expect(text).toContain("Deadline: 1 March");
+    expect(text).toContain("- CV");
+    expect(text).not.toContain("menu");
+    expect(text).not.toContain("x()");
+  });
+
+  it("parses deadlines as end of day in Lagos and rejects impossible dates", () => {
+    expect(new Date(parseDeadline("2027-03-01")!).toISOString()).toBe("2027-03-01T22:59:59.000Z");
+    expect(parseDeadline("2027-02-30")).toBeNull();
+    expect(parseDeadline("March 1")).toBeNull();
+  });
+});
+
+const report = (overrides: Partial<ResearchReport> = {}): ResearchReport => ({
+  title: "MSc AI",
+  organization: "University of Edinburgh",
+  kind: "masters",
+  summary: "",
+  location: "",
+  officialUrl: "https://www.ed.ac.uk/msc-ai",
+  deadlineIso: "2027-03-01",
+  deadlineText: "1 March 2027",
+  deadlineSourceUrl: "https://www.ed.ac.uk/msc-ai",
+  cycleYear: 2027,
+  funding: "",
+  facts: [
+    { label: "Eligibility", value: "First class degree", sourceUrl: "https://ed.ac.uk/msc-ai/" },
+    { label: "Funding", value: "Full", sourceUrl: "https://made-up.example/page" },
+    { label: "Deadline", value: "1 March", sourceUrl: null },
+  ],
+  requiredDocuments: [],
+  applyMethod: "portal",
+  applyEmail: null,
+  applyUrl: null,
+  isOpen: true,
+  ...overrides,
+});
+
+describe("research rules", () => {
+  it("only verifies facts that cite a fetched page", () => {
+    const result = verifyCitations(report(), ["https://www.ed.ac.uk/msc-ai"]);
+    expect(result.facts.map((f) => f.verified)).toEqual([true, false, false]);
+    expect(result.facts[1]!.sourceUrl).toBeNull();
+    expect(result.deadlineVerified).toBe(true);
+    expect(result.officialUrl).toBe("https://www.ed.ac.uk/msc-ai");
+  });
+
+  it("marks a deadline unverified when its source was not fetched", () => {
+    const result = verifyCitations(report({ deadlineSourceUrl: "https://instagram.com/p/1" }), [
+      "https://www.ed.ac.uk/msc-ai",
+    ]);
+    expect(result.deadline).not.toBeNull();
+    expect(result.deadlineVerified).toBe(false);
+  });
+
+  const assessment = (overrides: Partial<AssessmentOutput> = {}): AssessmentOutput => ({
+    requirements: [{ text: "First class", kind: "hard", status: "met", note: "" }],
+    score: 82,
+    reasons: ["Competitive"],
+    referral: "no",
+    suggestedTrack: null,
+    ...overrides,
+  });
+
+  it("caps the score when a hard requirement is unmet", () => {
+    const result = finalizeAssessment(
+      assessment({ requirements: [{ text: "IELTS 7", kind: "hard", status: "unmet", note: "" }] }),
+      0,
+    );
+    expect(result.score).toBe(30);
+    expect(result.verdict).toBe("ineligible");
+    expect(result.reasons[0]).toMatch(/capped/);
+  });
+
+  it("derives verdicts from the score", () => {
+    expect(finalizeAssessment(assessment({ score: 82 }), 0).verdict).toBe("strong");
+    expect(finalizeAssessment(assessment({ score: 50 }), 0).verdict).toBe("possible");
+    expect(finalizeAssessment(assessment({ score: 140 }), 0).score).toBe(100);
+  });
+
+  it("ranks official domains above aggregators", () => {
+    const ranked = rankResults(
+      [
+        { url: "https://www.linkedin.com/jobs/1" },
+        { url: "https://opportunitydesk.org/x" },
+        { url: "https://www.ed.ac.uk/x" },
+      ],
+      "University of Edinburgh",
+    );
+    expect(ranked[0]!.url).toBe("https://www.ed.ac.uk/x");
+  });
+});
+
+describe("provider failures", () => {
+  it("classifies rate limits, daily quotas and auth errors", () => {
+    expect(classifyFailure(Object.assign(new Error("Too Many Requests"), { status: 429 })).kind).toBe("rateLimit");
+    expect(classifyFailure(new Error("RESOURCE_EXHAUSTED: requests per day limit reached")).kind).toBe("dailyQuota");
+    expect(classifyFailure(Object.assign(new Error("bad key"), { status: 401 })).kind).toBe("auth");
+    expect(classifyFailure(new Error("fetch failed")).kind).toBe("transient");
+  });
+
+  it("reads retry-after hints", () => {
+    expect(classifyFailure(new Error("429 rate limited, retry after 12s")).retryAfterMs).toBe(12_000);
+  });
+
+  it("cools daily quotas down until midnight UTC", () => {
+    const now = Date.UTC(2026, 11, 5, 15, 0, 0);
+    expect(cooldownUntil("dailyQuota", now, null)).toBe(Date.UTC(2026, 11, 6));
+    expect(cooldownUntil("badRequest", now, null)).toBeNull();
+    expect(cooldownUntil("rateLimit", now, 1_000)).toBe(now + 5_000);
+  });
+});
+
+describe("telegram", () => {
+  const message = (extra: Record<string, unknown>) => ({
+    update_id: 1,
+    message: { message_id: 1, chat: { id: 42 }, ...extra },
+  });
+
+  it("routes links, forwards and long posts to intake and short text to chat", () => {
+    expect(parseUpdate(message({ text: "see https://jobs.example.com/1" })).type).toBe("intake");
+    expect(parseUpdate(message({ text: "hi", forward_origin: { type: "user" } })).type).toBe("intake");
+    expect(parseUpdate(message({ text: "can you help me write a bio?" })).type).toBe("chat");
+    expect(
+      parseUpdate(
+        message({
+          photo: [
+            { file_id: "small", width: 1, height: 1 },
+            { file_id: "big", width: 9, height: 9 },
+          ],
+        }),
+      ),
+    ).toMatchObject({
+      type: "intake",
+      imageFileId: "big",
+    });
+  });
+
+  it("parses commands and callbacks", () => {
+    expect(parseCommand("/skip abc123")).toEqual({ name: "skip", id: "abc123" });
+    expect(parseCommand("/due@MyBot")).toEqual({ name: "due" });
+    expect(parseCommand("/nope")).toBeNull();
+    expect(parseCallback("applied:xyz")).toEqual({ kind: "applied", opportunityId: "xyz" });
+    expect(parseCallback("mem:id1:y")).toEqual({ kind: "memory", suggestionId: "id1", accept: true });
+  });
+
+  it("detects opportunity-like text", () => {
+    expect(looksLikeOpportunity("We are hiring a frontend engineer, send your CV to jobs@acme.com", false)).toBe(true);
+    expect(looksLikeOpportunity("thanks!", false)).toBe(false);
+  });
+
+  it("escapes HTML in cards and flags unverified deadlines", () => {
+    const now = Date.UTC(2026, 11, 5, 12);
+    const text = formatCard(
+      {
+        id: "1",
+        title: "R&D <Intern>",
+        organization: "Acme",
+        score: 60,
+        verdict: "possible",
+        reasons: ["Needs <b>Go</b>"],
+        deadline: now + 3 * 86_400_000,
+        deadlineVerified: false,
+        deadlineText: "",
+        referral: "helpful",
+      },
+      now,
+    );
+    expect(text).toContain("R&amp;D &lt;Intern&gt;");
+    expect(text).toContain("Needs &lt;b&gt;Go&lt;/b&gt;");
+    expect(text).toContain("in 3 days");
+    expect(text).toContain("⚠️ unverified");
+    expect(text).toContain("referral would help");
+  });
+
+  it("groups ineligible results into one message", () => {
+    const base = {
+      organization: "",
+      reasons: ["no"],
+      deadline: null,
+      deadlineVerified: false,
+      deadlineText: "",
+      referral: null,
+    };
+    const messages = formatRunResult(
+      [
+        { ...base, id: "a", title: "A", score: 20, verdict: "ineligible" },
+        { ...base, id: "b", title: "B", score: 80, verdict: "strong" },
+        { ...base, id: "c", title: "C", score: 25, verdict: "ineligible" },
+      ],
+      "https://app.example",
+      0,
+    );
+    expect(messages).toHaveLength(2);
+    expect(messages[0]!.text).toContain("B");
+    expect(messages[1]!.text).toContain("Not eligible (2)");
+  });
+
+  it("counts days in Lagos time", () => {
+    const now = Date.UTC(2026, 11, 5, 22, 30); // 23:30 in Lagos
+    expect(daysUntil(Date.UTC(2026, 11, 5, 23, 30), now)).toBe(1); // 00:30 next day in Lagos
+  });
+});

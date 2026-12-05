@@ -14,13 +14,5 @@
   "includeExamples": false,
   "version": 1,
   "framework": "react",
-  "chosenAddOns": [
-    "convex",
-    "ai",
-    "tanstack-query",
-    "shadcn",
-    "form",
-    "vercel",
-    "store"
-  ]
+  "chosenAddOns": ["convex", "ai", "tanstack-query", "shadcn", "form", "vercel", "store"]
 }
