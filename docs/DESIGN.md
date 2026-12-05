@@ -225,6 +225,13 @@ amounts with thousands separators. A phone-like run is left alone only when
 every whole word it touches is one of those; a date-shaped piece of a longer
 number (`06.12.34.56.78`, `080 12.34.5678`) gets the run masked.
 
+**Known limit: images.** Text is redacted at the model boundary; images can't
+be. Screenshots go to the `vision` chain unchanged, so one that shows the
+owner's passport number, phone or address would reach that provider. The owner
+accepted this (screenshots are forwarded opportunity posts); `/help` says to
+crop personal details out first. Local OCR was considered and rejected: it adds
+5–10 s per image and still misses things.
+
 ### Stuck work
 
 A worker can die (timeout, crash, deploy) without closing what it started. Every

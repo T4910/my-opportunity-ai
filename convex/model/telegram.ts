@@ -297,6 +297,7 @@ export function formatPrepared(
 
 export const HELP_TEXT = [
   "<b>Send me</b> a job post, a link, a forwarded message or a screenshot and I'll research it and score your chances.",
+  "Screenshots go to the vision model as they are, so crop out your own passport, phone or address first.",
   "Anything else goes to the general chat, which knows your profile.",
   "",
   "/due — deadlines in the next 14 days",
