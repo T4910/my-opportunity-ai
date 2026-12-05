@@ -3,7 +3,6 @@ import { internalMutation, internalQuery, type MutationCtx } from "./_generated/
 import { internal } from "./_generated/api";
 import type { Id } from "./_generated/dataModel";
 import { ownerMutation, ownerQuery } from "./lib/owner";
-import { intakeSource } from "./schema";
 
 const MAX_INTAKE_CHARS = 20_000;
 
@@ -91,13 +90,5 @@ export const get = ownerQuery({
       opportunityIds: run.opportunityIds,
       source: run.source,
     };
-  },
-});
-
-export const recent = ownerQuery({
-  args: { source: v.optional(intakeSource) },
-  handler: async (ctx) => {
-    const runs = await ctx.db.query("runs").order("desc").take(10);
-    return runs.map((r) => ({ _id: r._id, status: r.status, kind: r.kind, error: r.error, startedAt: r.startedAt }));
   },
 });
