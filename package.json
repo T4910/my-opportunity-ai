@@ -8,6 +8,7 @@
   "scripts": {
     "dev": "vp dev --port 3000",
     "dev:convex": "convex dev",
+    "start": "pnpm env:push && pnpm dev",
     "env:push": "node scripts/push-env.ts",
     "build": "vp build",
     "preview": "vp preview",
