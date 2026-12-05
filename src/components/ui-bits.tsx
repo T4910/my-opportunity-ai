@@ -60,12 +60,12 @@ export function StatusTag({ status }: { status: string }) {
 
 export function Section({ title, children, aside }: { title: string; children: ReactNode; aside?: ReactNode }) {
   return (
-    <section className="panel p-4">
-      <div className="mb-3 flex items-baseline justify-between gap-4">
+    <section className="panel section">
+      <div className="section-band">
         <h2 className="label-caps">{title}</h2>
-        {aside}
+        {aside && <div className="section-actions">{aside}</div>}
       </div>
-      {children}
+      <div className="section-body">{children}</div>
     </section>
   );
 }

@@ -1,0 +1,113 @@
+/*
+ * Sections and form fields: the "side band, 2px rule, roomy" style.
+ *
+ * <Section> renders .section > .section-band (title + actions) + .section-body.
+ * From 640px the band is a dark column on the left and the body sits to its
+ * right; on phones the band is a strip across the top. Actions in the band
+ * wrap under the title instead of overflowing.
+ *
+ * Fields are filled with a 2px rule underneath and mono values. These rules are
+ * unlayered so they beat the Tailwind utilities baked into the shadcn inputs.
+ */
+
+:root,
+html[data-theme="light"] {
+  --band: #dedede;
+  --field: #e2e2e2;
+  --field-text: #111;
+  --rule: #8a8a8a;
+  --rule-focus: #1a1a1a;
+}
+html[data-theme="dark"] {
+  --band: #1c1c1c;
+  --field: #222;
+  --field-text: #fff;
+  --rule: #6a6a6a;
+  --rule-focus: #e0e0e0;
+}
+
+/* ---------- sections ---------- */
+.section {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  overflow: hidden;
+}
+.section:not(:last-child) {
+  margin-block-end: 2rem;
+}
+.section-band {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.75rem 1rem;
+  padding: 0.75rem 1rem;
+  background: var(--band);
+  border-bottom: 1px solid var(--border);
+}
+.section-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.5rem;
+}
+.section-body {
+  min-width: 0;
+  padding: 1.25rem 1rem;
+}
+@media (min-width: 640px) {
+  .section {
+    grid-template-columns: 14rem minmax(0, 1fr);
+  }
+  .section-band {
+    flex-direction: column;
+    flex-wrap: nowrap;
+    align-items: flex-start;
+    justify-content: flex-start;
+    padding: 1.75rem 1.5rem;
+    border-bottom: 0;
+    border-right: 1px solid var(--border);
+  }
+  .section-body {
+    padding: 1.75rem 2rem 2rem;
+  }
+}
+
+/* Roomier label stacks and field rows inside a section. */
+.section-body .grid:has(> label, > input, > select) {
+  gap: 1.5rem;
+}
+.section-body label > * + * {
+  margin-top: 0.6rem;
+}
+.section-body .meta {
+  line-height: 1.6;
+}
+
+/* ---------- fields ---------- */
+:is(input[data-slot="input"], textarea[data-slot="textarea"], select) {
+  font-family: var(--font-mono);
+  background: var(--field);
+  color: var(--field-text);
+  border: 0;
+  border-bottom: 2px solid var(--rule);
+  border-radius: 0;
+  box-shadow: none;
+}
+:is(input[data-slot="input"], textarea[data-slot="textarea"], select):focus-visible {
+  border-bottom-color: var(--rule-focus);
+  box-shadow: none;
+}
+:is(input[data-slot="input"], select) {
+  height: 2.75rem;
+  padding-inline: 0.9rem;
+}
+textarea[data-slot="textarea"] {
+  padding: 0.9rem;
+  min-height: 7rem;
+}
+/* A button next to a field matches its height. */
+:is(.grid, .flex):has(> input[data-slot="input"], > select) > [data-slot="button"] {
+  height: 2.75rem;
+  padding-inline: 1.25rem;
+}
