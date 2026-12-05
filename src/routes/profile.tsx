@@ -8,6 +8,7 @@ import { Input } from "#/components/ui/input";
 import { Textarea } from "#/components/ui/textarea";
 import { ListEditor } from "#/components/ListEditor";
 import { Loading, Section } from "#/components/ui-bits";
+import { Stories } from "#/components/Stories";
 import { LinkedSources, Referees, WritingSamples } from "#/components/VaultExtras";
 
 type Profile = Omit<Doc<"profile">, "_id" | "_creationTime">;
@@ -403,6 +404,7 @@ function ProfilePage() {
       <Documents />
       <LinkedSources links={profile?.links} />
       <WritingSamples />
+      <Stories />
       <Referees />
       {profile === undefined ? <Loading /> : <ProfileForm initial={profile} />}
     </div>

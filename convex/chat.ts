@@ -1,0 +1,364 @@
+/**
+ * General chat storage and entry points (web and Telegram). The reply itself
+ * is written by chatWorker.ts → pipeline/chat.ts.
+ */
+import { ConvexError, v } from "convex/values";
+import { internalMutation, internalQuery, type MutationCtx, type QueryCtx } from "./_generated/server";
+import { internal } from "./_generated/api";
+import type { Doc, Id } from "./_generated/dataModel";
+import { ownerMutation, ownerQuery } from "./lib/owner";
+import { parseMemoryPayload, profilePatch } from "./model/memory";
+import { fillPlaceholders, placeholderValues } from "./model/placeholders";
+import { compileProfile, emptyProfile } from "./model/profile";
+import { formatDate } from "./model/telegram";
+import type { ChatContext } from "./pipeline/chat";
+import { loadProfile } from "./vault";
+
+const MAX_MESSAGE_CHARS = 8_000;
+const TITLE_CHARS = 60;
+
+type Channel = Doc<"chatThreads">["channel"];
+
+// ---- context for the pipeline -------------------------------------------------
+
+function storiesText(stories: ReadonlyArray<Doc<"stories">>): string {
+  return stories
+    .map(
+      (s) =>
+        `## ${s.title}${s.prompt ? ` (answers: ${s.prompt})` : ""}\nSituation: ${s.situation}\nTask: ${s.task}\nAction: ${s.action}\nResult: ${s.result}`,
+    )
+    .join("\n\n");
+}
+
+const TRACKED = new Set(["captured", "researched", "assessed", "preparing", "applied", "interviewing"]);
+
+function opportunitiesText(rows: ReadonlyArray<Doc<"opportunities">>): string {
+  return rows
+    .filter((o) => TRACKED.has(o.status))
+    .slice(0, 40)
+    .map(
+      (o) =>
+        `- ${o.title} — ${o.organization} [${o.status}${o.assessment ? `, ${o.assessment.score}/100` : ""}${o.deadline ? `, due ${formatDate(o.deadline)}` : ""}]`,
+    )
+    .join("\n");
+}
+
+async function threadMessages(ctx: Pick<QueryCtx, "db">, threadId: Id<"chatThreads">) {
+  return ctx.db
+    .query("chatMessages")
+    .withIndex("by_thread", (q) => q.eq("threadId", threadId))
+    .collect();
+}
+
+export const context = internalQuery({
+  args: { threadId: v.id("chatThreads") },
+  handler: async (ctx, { threadId }): Promise<ChatContext> => {
+    const thread = await ctx.db.get(threadId);
+    if (!thread) throw new ConvexError({ code: "NOT_FOUND" as const, message: "Chat thread not found" });
+    const profile = await loadProfile(ctx);
+    const documents = await ctx.db.query("documents").collect();
+    const stories = await ctx.db.query("stories").collect();
+    const sources = await ctx.db.query("linkedSources").collect();
+    const referees = await ctx.db.query("referees").collect();
+    const opportunities = await ctx.db.query("opportunities").order("desc").take(200);
+    const after = thread.summarizedThrough ?? -1;
+    const messages = (await threadMessages(ctx, threadId))
+      .filter((m) => !m.pending && m.error === null && m._creationTime > after)
+      .map((m) => ({ id: m._id, role: m.role, content: m.content, createdAt: m._creationTime }));
+    return {
+      profile: compileProfile({ profile, documents, stories, sources }),
+      stories: storiesText(stories),
+      opportunities: opportunitiesText(opportunities),
+      summary: thread.summary,
+      messages,
+      placeholders: placeholderValues(profile, referees),
+    };
+  },
+});
+
+export const finishReply = internalMutation({
+  args: {
+    messageId: v.id("chatMessages"),
+    content: v.string(),
+    flags: v.array(v.string()),
+    error: v.union(v.string(), v.null()),
+  },
+  handler: async (ctx, { messageId, ...reply }) => {
+    const message = await ctx.db.get(messageId);
+    if (!message) return null;
+    await ctx.db.patch(messageId, { ...reply, pending: false });
+    await ctx.db.patch(message.threadId, { updatedAt: Date.now() });
+    return null;
+  },
+});
+
+const memoryKind = v.union(
+  v.literal("story"),
+  v.literal("skill"),
+  v.literal("test"),
+  v.literal("award"),
+  v.literal("experience"),
+  v.literal("note"),
+);
+
+export const addSuggestions = internalMutation({
+  args: {
+    threadId: v.id("chatThreads"),
+    suggestions: v.array(v.object({ kind: memoryKind, summary: v.string(), payload: v.string() })),
+  },
+  handler: async (ctx, { threadId, suggestions }) => {
+    const pending = await ctx.db
+      .query("memorySuggestions")
+      .withIndex("by_status", (q) => q.eq("status", "pending"))
+      .collect();
+    const created: Array<{ id: string; summary: string }> = [];
+    for (const s of suggestions) {
+      if (pending.some((p) => p.kind === s.kind && p.payload === s.payload)) continue;
+      const id = await ctx.db.insert("memorySuggestions", { threadId, ...s, status: "pending" });
+      created.push({ id, summary: s.summary });
+    }
+    return created;
+  },
+});
+
+export const saveSummary = internalMutation({
+  args: { threadId: v.id("chatThreads"), summary: v.string(), through: v.number() },
+  handler: async (ctx, { threadId, summary, through }) => {
+    if (await ctx.db.get(threadId)) await ctx.db.patch(threadId, { summary, summarizedThrough: through });
+    return null;
+  },
+});
+
+// ---- sending -----------------------------------------------------------------
+
+async function createThread(ctx: MutationCtx, channel: Channel, firstMessage: string) {
+  const title = firstMessage.replace(/\s+/g, " ").trim().slice(0, TITLE_CHARS) || "New chat";
+  return ctx.db.insert("chatThreads", {
+    title,
+    channel,
+    summary: null,
+    summarizedThrough: null,
+    updatedAt: Date.now(),
+  });
+}
+
+/** Saves the user message and a pending reply, then schedules the worker. */
+async function enqueueMessage(
+  ctx: MutationCtx,
+  input: { threadId: Id<"chatThreads"> | null; channel: Channel; text: string; telegramChatId: number | null },
+) {
+  const text = input.text.trim().slice(0, MAX_MESSAGE_CHARS);
+  if (!text) throw new ConvexError({ code: "INVALID" as const, message: "Type a message" });
+  let threadId = input.threadId;
+  if (threadId) {
+    const thread = await ctx.db.get(threadId);
+    if (!thread) throw new ConvexError({ code: "NOT_FOUND" as const, message: "Chat thread not found" });
+    const busy = (await threadMessages(ctx, threadId)).some((m) => m.pending);
+    if (busy) throw new ConvexError({ code: "BUSY" as const, message: "Wait for the reply to the last message" });
+  } else {
+    threadId = await createThread(ctx, input.channel, text);
+  }
+  await ctx.db.insert("chatMessages", { threadId, role: "user", content: text, pending: false, error: null });
+  const messageId = await ctx.db.insert("chatMessages", {
+    threadId,
+    role: "assistant",
+    content: "",
+    pending: true,
+    error: null,
+  });
+  await ctx.db.patch(threadId, { updatedAt: Date.now() });
+  await ctx.scheduler.runAfter(0, internal.chatWorker.reply, {
+    threadId,
+    messageId,
+    telegramChatId: input.telegramChatId,
+  });
+  return threadId;
+}
+
+export const send = ownerMutation({
+  args: { threadId: v.union(v.id("chatThreads"), v.null()), text: v.string() },
+  handler: async (ctx, { threadId, text }) =>
+    enqueueMessage(ctx, { threadId, channel: "web", text, telegramChatId: null }),
+});
+
+async function latestTelegramThread(ctx: Pick<QueryCtx, "db">) {
+  return ctx.db
+    .query("chatThreads")
+    .withIndex("by_channel_updatedAt", (q) => q.eq("channel", "telegram"))
+    .order("desc")
+    .first();
+}
+
+/** Telegram has one running thread; /new starts another. */
+export const sendFromTelegram = internalMutation({
+  args: { chatId: v.number(), text: v.string() },
+  handler: async (ctx, { chatId, text }) => {
+    const thread = await latestTelegramThread(ctx);
+    return enqueueMessage(ctx, { threadId: thread?._id ?? null, channel: "telegram", text, telegramChatId: chatId });
+  },
+});
+
+export const newTelegramThread = internalMutation({
+  args: {},
+  handler: async (ctx) => createThread(ctx, "telegram", "New chat"),
+});
+
+export const telegramThread = internalQuery({
+  args: {},
+  handler: async (ctx) => (await latestTelegramThread(ctx))?._id ?? null,
+});
+
+// ---- web reads ----------------------------------------------------------------
+
+export const threads = ownerQuery({
+  args: {},
+  handler: async (ctx) => {
+    const rows = await ctx.db.query("chatThreads").collect();
+    return rows
+      .sort((a, b) => b.updatedAt - a.updatedAt)
+      .slice(0, 50)
+      .map((t) => ({
+        _id: t._id,
+        title: t.title,
+        channel: t.channel,
+        updatedAt: t.updatedAt,
+        compacted: t.summary !== null,
+      }));
+  },
+});
+
+export const messages = ownerQuery({
+  args: { threadId: v.id("chatThreads") },
+  handler: async (ctx, { threadId }) => {
+    const thread = await ctx.db.get(threadId);
+    if (!thread) return null;
+    return {
+      thread: {
+        _id: thread._id,
+        title: thread.title,
+        summary: thread.summary,
+        summarizedThrough: thread.summarizedThrough,
+      },
+      messages: await threadMessages(ctx, threadId),
+    };
+  },
+});
+
+/** A reply with placeholders filled in, for copying. Owner only; never sent to a model. */
+export const filledMessage = ownerQuery({
+  args: { messageId: v.id("chatMessages") },
+  handler: async (ctx, { messageId }) => {
+    const message = await ctx.db.get(messageId);
+    if (!message) return null;
+    const values = placeholderValues(await loadProfile(ctx), await ctx.db.query("referees").collect());
+    return fillPlaceholders(message.content, values);
+  },
+});
+
+export const compact = ownerMutation({
+  args: { threadId: v.id("chatThreads") },
+  handler: async (ctx, { threadId }) => {
+    if (!(await ctx.db.get(threadId)))
+      throw new ConvexError({ code: "NOT_FOUND" as const, message: "Thread not found" });
+    await ctx.scheduler.runAfter(0, internal.chatWorker.compact, { threadId, telegramChatId: null });
+  },
+});
+
+export const removeThread = ownerMutation({
+  args: { threadId: v.id("chatThreads") },
+  handler: async (ctx, { threadId }) => {
+    for (const m of await threadMessages(ctx, threadId)) await ctx.db.delete(m._id);
+    if (await ctx.db.get(threadId)) await ctx.db.delete(threadId);
+  },
+});
+
+// ---- memory suggestions ---------------------------------------------------------
+
+export async function pendingSuggestionRows(ctx: Pick<QueryCtx, "db">) {
+  return ctx.db
+    .query("memorySuggestions")
+    .withIndex("by_status", (q) => q.eq("status", "pending"))
+    .collect();
+}
+
+export const pendingSuggestions = ownerQuery({
+  args: {},
+  handler: async (ctx) => pendingSuggestionRows(ctx),
+});
+
+export const pendingSuggestionsInternal = internalQuery({
+  args: {},
+  handler: async (ctx) => (await pendingSuggestionRows(ctx)).map((s) => ({ id: s._id, summary: s.summary })),
+});
+
+/** Accept saves to the vault; reject just closes it. Returns a short outcome for the user. */
+async function resolve(ctx: MutationCtx, id: Id<"memorySuggestions">, accept: boolean): Promise<string> {
+  const suggestion = await ctx.db.get(id);
+  if (!suggestion || suggestion.status !== "pending") return "Already handled.";
+  if (!accept) {
+    await ctx.db.patch(id, { status: "rejected" });
+    return "Not saved.";
+  }
+  const memory = parseMemoryPayload(suggestion.kind, suggestion.payload);
+  if (!memory) {
+    await ctx.db.patch(id, { status: "rejected" });
+    return "That suggestion was malformed, so I dropped it.";
+  }
+  if (memory.kind === "story") {
+    await ctx.db.insert("stories", { ...memory.value, tags: [...memory.value.tags] });
+  } else {
+    const row = await ctx.db.query("profile").first();
+    const profile = row ? (({ _id, _creationTime, ...rest }) => rest)(row) : emptyProfile();
+    const patch = profilePatch(profile, memory);
+    if (patch) {
+      if (row) await ctx.db.patch(row._id, patch);
+      else await ctx.db.insert("profile", { ...profile, ...patch });
+    }
+  }
+  await ctx.db.patch(id, { status: "accepted" });
+  return `Saved: ${suggestion.summary}`;
+}
+
+export const resolveSuggestion = ownerMutation({
+  args: { id: v.id("memorySuggestions"), accept: v.boolean() },
+  handler: async (ctx, { id, accept }) => resolve(ctx, id, accept),
+});
+
+export const resolveSuggestionInternal = internalMutation({
+  args: { id: v.string(), accept: v.boolean() },
+  handler: async (ctx, { id, accept }) => {
+    const normalized = ctx.db.normalizeId("memorySuggestions", id);
+    return normalized ? resolve(ctx, normalized, accept) : "That suggestion no longer exists.";
+  },
+});
+
+// ---- saving outputs -------------------------------------------------------------
+
+export const messageForDocument = internalQuery({
+  args: { messageId: v.id("chatMessages") },
+  handler: async (ctx, { messageId }) => {
+    const message = await ctx.db.get(messageId);
+    if (!message || message.role !== "assistant" || message.pending || !message.content) return null;
+    const thread = await ctx.db.get(message.threadId);
+    const values = placeholderValues(await loadProfile(ctx), await ctx.db.query("referees").collect());
+    return { title: thread?.title ?? "Chat output", text: fillPlaceholders(message.content, values).text };
+  },
+});
+
+export const insertGeneratedDocument = internalMutation({
+  args: { storageId: v.id("_storage"), title: v.string(), fileName: v.string(), text: v.string() },
+  handler: async (ctx, { storageId, title, fileName, text }) => {
+    const meta = await ctx.db.system.get(storageId);
+    return ctx.db.insert("documents", {
+      storageId,
+      kind: "generated",
+      title,
+      track: null,
+      fileName,
+      mimeType: "text/markdown",
+      size: meta?.size ?? text.length,
+      text,
+      summary: null,
+    });
+  },
+});

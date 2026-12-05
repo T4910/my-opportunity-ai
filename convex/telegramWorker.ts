@@ -11,6 +11,7 @@ import { internal } from "./_generated/api";
 import {
   HELP_TEXT,
   deadlineLabel,
+  formatMemorySuggestion,
   parseUpdate,
   type Command,
   type OutgoingMessage,
@@ -97,10 +98,30 @@ const handleCommand = (ctx: ActionCtx, chatId: number, command: Command) =>
         });
       }
       case "chat":
+        if (!command.text) {
+          return yield* notifier.send(chatId, {
+            text: "Send /chat followed by your message, or just type it.",
+            buttons: [],
+          });
+        }
+        return yield* call(() => ctx.runMutation(internal.chat.sendFromTelegram, { chatId, text: command.text }));
       case "new":
-      case "compact":
-      case "memory":
-        return yield* notifier.send(chatId, { text: "The general chat isn't available yet.", buttons: [] });
+        yield* call(() => ctx.runMutation(internal.chat.newTelegramThread, {}));
+        return yield* notifier.send(chatId, { text: "🆕 New chat started.", buttons: [] });
+      case "compact": {
+        const threadId = yield* call(() => ctx.runQuery(internal.chat.telegramThread, {}));
+        if (!threadId) return yield* notifier.send(chatId, { text: "No chat to compact yet.", buttons: [] });
+        return yield* call(() =>
+          ctx.scheduler.runAfter(0, internal.chatWorker.compact, { threadId, telegramChatId: chatId }),
+        );
+      }
+      case "memory": {
+        const pending = yield* call(() => ctx.runQuery(internal.chat.pendingSuggestionsInternal, {}));
+        if (pending.length === 0)
+          return yield* notifier.send(chatId, { text: "Nothing waiting to be remembered.", buttons: [] });
+        for (const s of pending.slice(0, 10)) yield* notifier.send(chatId, formatMemorySuggestion(s));
+        return;
+      }
     }
   });
 
@@ -116,11 +137,25 @@ export const handleUpdate = internalAction({
           case "command":
             return yield* handleCommand(ctx, inbound.chatId, inbound.command);
           case "chat":
-            return yield* notifier.send(inbound.chatId, { text: HELP_TEXT, buttons: [] });
+            return yield* call(() =>
+              ctx.runMutation(internal.chat.sendFromTelegram, { chatId: inbound.chatId, text: inbound.text }),
+            ).pipe(
+              Effect.asVoid,
+              Effect.catch((error) =>
+                notifier.send(inbound.chatId, { text: `❌ ${escapeHtml(error.message)}`, buttons: [] }),
+              ),
+            );
           case "callback": {
             const action = inbound.action;
-            if (action.kind === "memory")
-              return yield* notifier.answerCallback(inbound.callbackId, "Not available yet.");
+            if (action.kind === "memory") {
+              const outcome = yield* call(() =>
+                ctx.runMutation(internal.chat.resolveSuggestionInternal, {
+                  id: action.suggestionId,
+                  accept: action.accept,
+                }),
+              );
+              return yield* notifier.answerCallback(inbound.callbackId, outcome);
+            }
             const id = yield* call(() => ctx.runQuery(internal.opportunities.resolveId, { id: action.opportunityId }));
             if (!id) return yield* notifier.answerCallback(inbound.callbackId, "That opportunity no longer exists.");
             if (action.kind === "draft") {

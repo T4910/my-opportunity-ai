@@ -280,3 +280,87 @@ describe("reminders", () => {
     await expect(t.mutation(api.reminders.saveSettings, { ...base, reminderHourUtc: 24 })).rejects.toThrow(/hour/);
   });
 });
+
+describe("chat", () => {
+  it("queues a reply and refuses a second message while one is pending", async () => {
+    const t = convexTest(schema, modules);
+    const sessionToken = await withSession(t);
+    const threadId = await t.mutation(api.chat.send, { sessionToken, threadId: null, text: "Help me plan IELTS" });
+    const data = await t.query(api.chat.messages, { sessionToken, threadId });
+    expect(data?.thread.title).toBe("Help me plan IELTS");
+    expect(data?.messages.map((m) => [m.role, m.pending])).toEqual([
+      ["user", false],
+      ["assistant", true],
+    ]);
+    await expect(t.mutation(api.chat.send, { sessionToken, threadId, text: "again" })).rejects.toThrow(/Wait/);
+  });
+
+  it("keeps one Telegram thread until /new", async () => {
+    const t = convexTest(schema, modules);
+    const first = await t.mutation(internal.chat.sendFromTelegram, { chatId: OWNER, text: "hi" });
+    await t.run(async (ctx) => {
+      for (const m of await ctx.db.query("chatMessages").collect()) await ctx.db.patch(m._id, { pending: false });
+    });
+    expect(await t.mutation(internal.chat.sendFromTelegram, { chatId: OWNER, text: "again" })).toBe(first);
+    const fresh = await t.mutation(internal.chat.newTelegramThread, {});
+    expect(await t.query(internal.chat.telegramThread, {})).toBe(fresh);
+  });
+
+  it("saves accepted memories to the vault and ignores repeats", async () => {
+    const t = convexTest(schema, modules);
+    const sessionToken = await withSession(t);
+    const threadId = await t.mutation(api.chat.send, { sessionToken, threadId: null, text: "hi" });
+    const story = {
+      title: "Shipping the lab app",
+      prompt: "Your proudest project.",
+      situation: "s",
+      task: "t",
+      action: "a",
+      result: "r",
+      tags: ["lead"],
+    };
+    const created = await t.mutation(internal.chat.addSuggestions, {
+      threadId,
+      suggestions: [
+        { kind: "story", summary: "Story: lab app", payload: JSON.stringify(story) },
+        { kind: "skill", summary: "Skill: Go", payload: JSON.stringify({ name: "Go" }) },
+      ],
+    });
+    const again = await t.mutation(internal.chat.addSuggestions, {
+      threadId,
+      suggestions: [{ kind: "skill", summary: "Skill: Go", payload: JSON.stringify({ name: "Go" }) }],
+    });
+    expect(again).toEqual([]);
+    expect(await t.mutation(internal.chat.resolveSuggestionInternal, { id: created[0]!.id, accept: true })).toBe(
+      "Saved: Story: lab app",
+    );
+    await t.mutation(internal.chat.resolveSuggestionInternal, { id: created[1]!.id, accept: true });
+    expect(await t.mutation(internal.chat.resolveSuggestionInternal, { id: created[1]!.id, accept: true })).toBe(
+      "Already handled.",
+    );
+    expect(await t.query(api.vault.listStories, { sessionToken })).toHaveLength(1);
+    expect((await t.query(api.vault.getProfile, { sessionToken })).skills).toEqual(["Go"]);
+    expect(await t.query(api.chat.pendingSuggestions, { sessionToken })).toEqual([]);
+  });
+
+  it("fills placeholders only for the owner's copy", async () => {
+    const t = convexTest(schema, modules);
+    const sessionToken = await withSession(t);
+    const profile = await t.query(api.vault.getProfile, { sessionToken });
+    await t.mutation(api.vault.saveProfile, { sessionToken, profile: { ...profile, phone: "+234800" } });
+    const threadId = await t.mutation(api.chat.send, { sessionToken, threadId: null, text: "letter" });
+    const reply = await t.run(async (ctx) =>
+      (await ctx.db.query("chatMessages").collect()).find((m) => m.role === "assistant"),
+    );
+    await t.mutation(internal.chat.finishReply, {
+      messageId: reply!._id,
+      content: "Call {{phone}}. Write to {{address}}.",
+      flags: [],
+      error: null,
+    });
+    const filled = await t.query(api.chat.filledMessage, { sessionToken, messageId: reply!._id });
+    expect(filled).toEqual({ text: "Call +234800. Write to {{address}}.", missing: ["address"] });
+    const stored = await t.query(api.chat.messages, { sessionToken, threadId });
+    expect(stored?.messages.at(-1)?.content).toContain("{{phone}}");
+  });
+});

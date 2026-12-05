@@ -159,7 +159,7 @@ const system = (base: string) => [base, WRITING_RULES, PLACEHOLDER_HELP].join("\
  * still flags, at most `MAX_REWRITE_ROUNDS` times. Remaining findings become
  * flags shown next to the draft.
  */
-export const polish = Effect.fn("polish")(function* (text: string, wordLimit: number) {
+export const polish = Effect.fn("polish")(function* (text: string, wordLimit?: number) {
   const llm = yield* Llm;
   let current = autoFix(text);
   for (let round = 0; round < MAX_REWRITE_ROUNDS; round++) {

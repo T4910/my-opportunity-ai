@@ -9,6 +9,7 @@ import type { ActionCtx } from "../_generated/server";
 import { decryptString } from "../lib/crypto";
 import { requiredEnv } from "../lib/env";
 import { ApplyRepo } from "../pipeline/apply";
+import { ChatRepo } from "../pipeline/chat";
 import { IntakeRepo } from "../pipeline/intake";
 import { Gmail } from "./Gmail";
 import { Llm, LlmClient } from "./Llm";
@@ -16,7 +17,7 @@ import { Notifier } from "./Notifier";
 import { Store } from "./Store";
 import { Web } from "./Web";
 
-export type AppServices = Store | Llm | Web | Notifier | Gmail | IntakeRepo | ApplyRepo;
+export type AppServices = Store | Llm | Web | Notifier | Gmail | IntakeRepo | ApplyRepo | ChatRepo;
 
 function gmailLayer(ctx: ActionCtx): Layer.Layer<Gmail> {
   return Gmail.live(async () => {
@@ -42,6 +43,7 @@ export function appLayer(ctx: ActionCtx): Layer.Layer<AppServices> {
     gmailLayer(ctx),
     IntakeRepo.fromActionCtx(ctx),
     ApplyRepo.fromActionCtx(ctx),
+    ChatRepo.fromActionCtx(ctx),
   );
 }
 

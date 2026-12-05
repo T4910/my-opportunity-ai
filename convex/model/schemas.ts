@@ -135,3 +135,21 @@ export const SourceDigest = Schema.Struct({
     description: "For the applicant's own writing only: up to 6 short notes on their voice. Empty otherwise.",
   }),
 });
+
+// ---- chat -----------------------------------------------------------------
+
+export const MemoryKind = Schema.Literals(["story", "skill", "test", "award", "experience", "note"]);
+
+export const ChatReply = Schema.Struct({
+  reply: Schema.String.annotate({ description: "Your reply to the user, plain text" }),
+  isWriting: Schema.Boolean.annotate({
+    description: "True when the reply is a piece of writing the user will send or submit (letter, essay, email)",
+  }),
+  memory: Schema.Array(
+    Schema.Struct({
+      kind: MemoryKind,
+      summary: Schema.String.annotate({ description: "One line the user reads to confirm, e.g. 'Skill: Rust'" }),
+      payload: Schema.String.annotate({ description: "JSON object with the fields for this kind" }),
+    }),
+  ).annotate({ description: "New facts about the user worth saving to their profile. Usually empty." }),
+});

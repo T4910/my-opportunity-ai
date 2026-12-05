@@ -1,0 +1,189 @@
+/**
+ * The general chat: one reply per user message, with the vault and tracked
+ * opportunities as context, the writing check for pieces of writing, memory
+ * suggestions the user confirms, and compaction of long threads.
+ *
+ * Sensitive values never reach the model: the compiled profile leaves them
+ * out, and user messages pass through `redactSensitive` before prompting.
+ */
+import { Context, Effect, Layer } from "effect";
+import type { Id } from "../_generated/dataModel";
+import { internal } from "../_generated/api";
+import type { ActionCtx } from "../_generated/server";
+import { MEMORY_FORMATS, parseMemoryPayload, type MemoryKind } from "../model/memory";
+import { PLACEHOLDER_HELP, redactSensitive } from "../model/placeholders";
+import { CHAT_SYSTEM, COMPACT_SYSTEM } from "../model/prompts";
+import { ChatReply } from "../model/schemas";
+import { extractUrls, truncate } from "../model/text";
+import { WRITING_RULES } from "../model/unslop";
+import { StoreError } from "../services/errors";
+import { Llm, type LlmMessage } from "../services/Llm";
+import { Web } from "../services/Web";
+import { polish } from "./apply";
+
+/** Messages after the summary that are sent verbatim. */
+export const HISTORY_LIMIT = 24;
+/** When this many messages pile up after the summary, older ones are compacted. */
+export const AUTO_COMPACT_AT = 30;
+/** Messages kept verbatim after compacting. */
+export const KEEP_AFTER_COMPACT = 6;
+const PAGE_CHARS = 8_000;
+const MAX_MEMORY = 3;
+
+export type ChatHistoryMessage = {
+  id: Id<"chatMessages">;
+  role: "user" | "assistant";
+  content: string;
+  createdAt: number;
+};
+
+export type ChatContext = {
+  profile: string;
+  stories: string;
+  opportunities: string;
+  summary: string | null;
+  /** Finished messages after the summary, oldest first. */
+  messages: ReadonlyArray<ChatHistoryMessage>;
+  /** Sensitive values by placeholder name; used only to redact. */
+  placeholders: Record<string, string>;
+};
+
+export type NewSuggestion = { kind: MemoryKind; summary: string; payload: string };
+
+export class ChatRepo extends Context.Service<
+  ChatRepo,
+  {
+    context(threadId: Id<"chatThreads">): Effect.Effect<ChatContext, StoreError>;
+    finishReply(
+      messageId: Id<"chatMessages">,
+      reply: { content: string; flags: Array<string>; error: string | null },
+    ): Effect.Effect<void, StoreError>;
+    addSuggestions(
+      threadId: Id<"chatThreads">,
+      suggestions: ReadonlyArray<NewSuggestion>,
+    ): Effect.Effect<Array<{ id: string; summary: string }>, StoreError>;
+    saveSummary(threadId: Id<"chatThreads">, summary: string, through: number): Effect.Effect<void, StoreError>;
+  }
+>()("opportunitist/pipeline/ChatRepo") {
+  static fromActionCtx(ctx: Pick<ActionCtx, "runQuery" | "runMutation">): Layer.Layer<ChatRepo> {
+    const call = <A>(label: string, f: () => Promise<A>): Effect.Effect<A, StoreError> =>
+      Effect.tryPromise({ try: f, catch: (cause) => new StoreError({ message: `${label} failed`, cause }) });
+    return Layer.succeed(
+      ChatRepo,
+      ChatRepo.of({
+        context: (threadId) =>
+          call<ChatContext>("chatContext", () => ctx.runQuery(internal.chat.context, { threadId })),
+        finishReply: (messageId, reply) =>
+          call<null>("finishReply", () => ctx.runMutation(internal.chat.finishReply, { messageId, ...reply })),
+        addSuggestions: (threadId, suggestions) =>
+          call<Array<{ id: string; summary: string }>>("addSuggestions", () =>
+            ctx.runMutation(internal.chat.addSuggestions, { threadId, suggestions: [...suggestions] }),
+          ),
+        saveSummary: (threadId, summary, through) =>
+          call<null>("saveSummary", () => ctx.runMutation(internal.chat.saveSummary, { threadId, summary, through })),
+      }),
+    );
+  }
+}
+
+function systemPrompt(c: ChatContext): string {
+  return [
+    CHAT_SYSTEM,
+    WRITING_RULES,
+    PLACEHOLDER_HELP,
+    MEMORY_FORMATS,
+    `<profile>\n${c.profile || "(empty profile)"}\n</profile>`,
+    c.stories && `<stories>\n${c.stories}\n</stories>`,
+    c.opportunities && `<tracked_opportunities>\n${c.opportunities}\n</tracked_opportunities>`,
+    c.summary && `<earlier_in_this_conversation>\n${c.summary}\n</earlier_in_this_conversation>`,
+  ]
+    .filter(Boolean)
+    .join("\n\n");
+}
+
+/** Reads the first link in the latest user message, if any, so the model can discuss it. */
+const linkedPage = Effect.fn("linkedPage")(function* (text: string) {
+  const web = yield* Web;
+  const url = extractUrls(text)[0];
+  if (!url) return null;
+  const page = yield* web.fetchPage(url).pipe(Effect.option);
+  return page._tag === "Some"
+    ? `<linked_page url="${page.value.url}">\n${truncate(page.value.text, PAGE_CHARS)}\n</linked_page>`
+    : `<linked_page url="${url}">(could not be fetched)</linked_page>`;
+});
+
+export type ChatResult = {
+  content: string;
+  flags: Array<string>;
+  suggestions: Array<{ id: string; summary: string }>;
+};
+
+/** Writes the reply to the pending assistant message; on failure, records the error there. */
+export const replyInThread = Effect.fn("replyInThread")(function* (
+  threadId: Id<"chatThreads">,
+  messageId: Id<"chatMessages">,
+) {
+  const repo = yield* ChatRepo;
+  const llm = yield* Llm;
+
+  const work = Effect.gen(function* () {
+    const c = yield* repo.context(threadId);
+    const history = c.messages.slice(-HISTORY_LIMIT);
+    const last = history.at(-1);
+    const page = last?.role === "user" ? yield* linkedPage(last.content) : null;
+    const messages: Array<LlmMessage> = history.map((m, i) => ({
+      role: m.role,
+      content: [redactSensitive(m.content, c.placeholders), i === history.length - 1 && page ? `\n\n${page}` : ""].join(
+        "",
+      ),
+    }));
+
+    const reply = yield* llm.structured("chat", ChatReply, { system: systemPrompt(c), messages });
+    const polished = reply.isWriting ? yield* polish(reply.reply) : { text: reply.reply.trim(), flags: [] };
+    const valid = reply.memory
+      .filter((m) => m.summary.trim() && parseMemoryPayload(m.kind, m.payload) !== null)
+      .slice(0, MAX_MEMORY);
+    const suggestions = valid.length ? yield* repo.addSuggestions(threadId, valid) : [];
+    yield* repo.finishReply(messageId, { content: polished.text, flags: polished.flags, error: null });
+
+    if (c.messages.length >= AUTO_COMPACT_AT) yield* compactThread(threadId).pipe(Effect.ignore);
+    return { content: polished.text, flags: polished.flags, suggestions } satisfies ChatResult;
+  });
+
+  return yield* work.pipe(
+    Effect.tapError((error) =>
+      repo.finishReply(messageId, { content: "", flags: [], error: error.message }).pipe(Effect.ignore),
+    ),
+  );
+});
+
+/**
+ * Folds everything but the last few messages into the thread summary.
+ * Returns false when there is too little to compact.
+ */
+export const compactThread = Effect.fn("compactThread")(function* (threadId: Id<"chatThreads">) {
+  const repo = yield* ChatRepo;
+  const llm = yield* Llm;
+  const c = yield* repo.context(threadId);
+  const older = c.messages.slice(0, -KEEP_AFTER_COMPACT);
+  if (older.length === 0) return false;
+  const transcript = older
+    .map((m) => `${m.role === "user" ? "User" : "Assistant"}: ${redactSensitive(m.content, c.placeholders)}`)
+    .join("\n\n");
+  const summary = yield* llm.text("chat", {
+    system: COMPACT_SYSTEM,
+    messages: [
+      {
+        role: "user",
+        content: [
+          c.summary && `<previous_summary>\n${c.summary}\n</previous_summary>`,
+          `<conversation>\n${transcript}\n</conversation>`,
+        ]
+          .filter(Boolean)
+          .join("\n\n"),
+      },
+    ],
+  });
+  yield* repo.saveSummary(threadId, summary.trim(), older.at(-1)!.createdAt);
+  return true;
+});

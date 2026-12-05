@@ -298,3 +298,44 @@ export const removeSample = ownerMutation({
     if (await ctx.db.get(id)) await ctx.db.delete(id);
   },
 });
+
+// ---- story bank ------------------------------------------------------------
+
+const storyFields = {
+  title: v.string(),
+  prompt: v.string(),
+  situation: v.string(),
+  task: v.string(),
+  action: v.string(),
+  result: v.string(),
+  tags: v.array(v.string()),
+};
+
+export const listStories = ownerQuery({
+  args: {},
+  handler: async (ctx) => ctx.db.query("stories").collect(),
+});
+
+export const saveStory = ownerMutation({
+  args: { id: v.union(v.id("stories"), v.null()), story: v.object(storyFields) },
+  handler: async (ctx, { id, story }) => {
+    if (!story.title.trim()) throw new ConvexError({ code: "INVALID" as const, message: "A story needs a title" });
+    const clean = {
+      ...story,
+      title: story.title.trim(),
+      tags: story.tags.map((t) => t.trim().toLowerCase()).filter(Boolean),
+    };
+    if (id) {
+      await ctx.db.patch(id, clean);
+      return id;
+    }
+    return await ctx.db.insert("stories", clean);
+  },
+});
+
+export const removeStory = ownerMutation({
+  args: { id: v.id("stories") },
+  handler: async (ctx, { id }) => {
+    if (await ctx.db.get(id)) await ctx.db.delete(id);
+  },
+});

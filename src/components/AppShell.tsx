@@ -9,6 +9,7 @@ import { Button } from "#/components/ui/button";
 const NAV = [
   { to: "/", label: "Inbox" },
   { to: "/opportunities", label: "Opportunities" },
+  { to: "/chat", label: "Chat" },
   { to: "/profile", label: "Profile" },
   { to: "/settings/notifications", label: "Settings" },
 ] as const;

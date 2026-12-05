@@ -199,11 +199,29 @@ sessions and old Telegram update ids, and a weekly cron prunes the reminder log.
 ## 8. General chat (Q30)
 
 `/chat` on the web, and any Telegram message that is not a command, link, post or
-photo. It has the compiled profile, story bank, writing samples and the writing
-rules. It can look things up in the vault and opportunities, fetch a URL, and
-**propose** vault changes, which the user confirms before they are saved. Good
-outputs can be saved as documents. `/compact` summarises the thread and continues
-from the summary; `/memory` lists what it would remember.
+photo (`/chat <text>` forces it). Telegram keeps one running thread; `/new` starts
+another.
+
+Each message saves the user turn plus a pending reply and schedules
+`chatWorker.reply` → `pipeline/chat.ts`. The model gets the compiled profile, story
+bank, tracked opportunities, the thread summary and up to 24 recent messages. User
+turns pass through `redactSensitive`, so a phone number typed into the chat reaches
+the model as `{{phone}}`. If the latest message has a link, that page is fetched and
+included. This is deterministic, not a tool loop, for the same reason as research.
+
+The reply is structured (`ChatReply`):
+
+- `isWriting` marks a piece of writing the user will send. Those go through the
+  writing check (`polish`), and leftover findings show as flags.
+- `memory` holds suggested vault additions (story, skill, test, award, experience,
+  note). They are validated per kind (`model/memory.ts`). Nothing is saved until
+  the user taps ✅ in Telegram or "save" on the web; `/memory` lists pending ones.
+
+`/compact` (or 30 messages after the last summary) folds all but the last 6
+messages into the thread summary. Replies are stored with placeholders. The web
+"copy" button fills them in on the owner's side only. "Save as document" stores a
+filled Markdown file as a `generated` document. The story bank is edited on
+`/profile`, with prompts for common interview questions.
 
 ## 9. Discovery (slice 7)
 

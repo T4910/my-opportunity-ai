@@ -30,7 +30,9 @@ export type TgUpdate = {
 };
 
 export type Command =
-  | { name: "start" | "help" | "due" | "list" | "providers" | "compact" | "memory" | "chat" | "new" }
+  | { name: "start" | "help" | "due" | "list" | "providers" | "compact" | "memory" | "new" }
+  /** `/chat <text>` forces the general chat, e.g. for a long message that looks like a post. */
+  | { name: "chat"; text: string }
   | { name: "skip" | "applied"; id: string };
 
 export type Inbound =
@@ -52,6 +54,7 @@ export function parseCommand(text: string): Command | null {
   const name = match[1]!.toLowerCase();
   const arg = match[2]?.trim() ?? "";
   if ((name === "skip" || name === "applied") && arg) return { name, id: arg };
+  if (name === "chat") return { name, text: arg };
   if (COMMANDS.has(name)) return { name } as Command;
   return null;
 }
@@ -205,6 +208,53 @@ export function formatCard(card: OpportunityCard, now: number): string {
   );
 }
 
+/** Splits long text on paragraph, then line, boundaries to fit Telegram's limit. */
+export function splitForTelegram(text: string, limit = 3_900): Array<string> {
+  const chunks: Array<string> = [];
+  let rest = text.trim();
+  while (rest.length > limit) {
+    const window = rest.slice(0, limit);
+    const cut = Math.max(window.lastIndexOf("\n\n"), window.lastIndexOf("\n"), window.lastIndexOf(" "));
+    const at = cut > limit / 2 ? cut : limit;
+    chunks.push(rest.slice(0, at).trim());
+    rest = rest.slice(at).trim();
+  }
+  if (rest) chunks.push(rest);
+  return chunks;
+}
+
+/** Chat replies are plain text, escaped; flags and memory suggestions follow as their own messages. */
+export function formatChatReply(result: {
+  content: string;
+  flags: ReadonlyArray<string>;
+  suggestions: ReadonlyArray<{ id: string; summary: string }>;
+}): Array<OutgoingMessage> {
+  const messages: Array<OutgoingMessage> = splitForTelegram(result.content).map((chunk) => ({
+    text: escapeHtml(chunk),
+    buttons: [],
+  }));
+  if (result.flags.length) {
+    messages.push({
+      text: `<i>Writing check: ${escapeHtml(result.flags.slice(0, 4).join("; "))}</i>`,
+      buttons: [],
+    });
+  }
+  for (const s of result.suggestions) messages.push(formatMemorySuggestion(s));
+  return messages;
+}
+
+export function formatMemorySuggestion(s: { id: string; summary: string }): OutgoingMessage {
+  return {
+    text: `🧠 Remember this? ${escapeHtml(s.summary)}`,
+    buttons: [
+      [
+        { text: "✅ Save", callback_data: `mem:${s.id}:y` },
+        { text: "✖️ No", callback_data: `mem:${s.id}:n` },
+      ],
+    ],
+  };
+}
+
 export const PREPARE_STARTED = "✍️ Preparing your application…";
 
 const ROUTE_LINE = {
@@ -253,6 +303,7 @@ export const HELP_TEXT = [
   "/list — open opportunities",
   "/skip &lt;id&gt; · /applied &lt;id&gt;",
   "/providers — which models are cooling down",
+  "/chat &lt;text&gt; — send to the chat even if it looks like a post",
   "/new — start a new chat thread · /compact — summarise this thread",
   "/memory — pending things I'd remember about you",
 ].join("\n");

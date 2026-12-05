@@ -392,6 +392,8 @@ export default defineSchema({
     content: v.string(),
     pending: v.boolean(),
     error: v.union(v.string(), v.null()),
+    /** Writing-check findings left after rewriting (see model/unslop.ts). */
+    flags: v.optional(v.array(v.string())),
   }).index("by_thread", ["threadId"]),
 
   memorySuggestions: defineTable({
