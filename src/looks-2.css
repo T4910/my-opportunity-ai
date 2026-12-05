@@ -356,10 +356,12 @@ html[data-look="band-e3"] :is(input[data-slot="input"], select):focus-visible {
   border-bottom-color: #fff;
 }
 
-/* band-e2-light: 37 with a lighter rule under each field */
+/* band-e2-light: 37 with a thinner rule (2px) */
 html[data-look="band-e2-light"] :is(input[data-slot="input"], textarea[data-slot="textarea"], select) {
-  border-bottom-color: #a8a8a8;
+  border-bottom-width: 2px;
 }
-html[data-look="band-e2-light"] :is(input[data-slot="input"], textarea[data-slot="textarea"], select):focus-visible {
-  border-bottom-color: #fff;
+
+/* band-e2-hair: 37 with a hairline rule (1px) */
+html[data-look="band-e2-hair"] :is(input[data-slot="input"], textarea[data-slot="textarea"], select) {
+  border-bottom-width: 1px;
 }
