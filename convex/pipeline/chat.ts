@@ -161,18 +161,26 @@ export const replyInThread = Effect.fn("replyInThread")(function* (
       .slice(0, MAX_MEMORY);
     const suggestions = valid.length ? yield* repo.addSuggestions(threadId, valid) : [];
     yield* repo.finishReply(messageId, { content: polished.text, flags: polished.flags, error: null });
-
-    if (c.messages.length >= AUTO_COMPACT_AT) yield* compactThread(threadId).pipe(Effect.ignore);
-    return { content: polished.text, flags: polished.flags, suggestions } satisfies ChatResult;
+    return {
+      result: { content: polished.text, flags: polished.flags, suggestions } satisfies ChatResult,
+      compact: c.messages.length >= AUTO_COMPACT_AT,
+    };
   });
 
   // tapCause, not tapError: a defect must also close the reply, or the thread
   // would refuse new messages until the stale-reply sweep runs.
-  return yield* work.pipe(
+  const done = yield* work.pipe(
     Effect.tapCause((cause) =>
       repo.finishReply(messageId, { content: "", flags: [], error: causeMessage(cause) }).pipe(Effect.ignore),
     ),
   );
+  // Outside that boundary: the reply is saved, so a failed compaction is only
+  // logged and never rewrites it. The next long reply tries again.
+  if (done.compact)
+    yield* compactThread(threadId).pipe(
+      Effect.catchCause((cause) => Effect.logWarning(`auto-compaction failed: ${causeMessage(cause)}`)),
+    );
+  return done.result;
 });
 
 /**

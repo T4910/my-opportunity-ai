@@ -341,7 +341,7 @@ export const prepareApplication = Effect.fn("prepareApplication")(function* (id:
   if (!c) return yield* new OpportunityNotFound({ id });
   const o = c.opportunity;
   const cv = chooseCv(c.documents, o.assessment?.suggestedTrack ?? null);
-  const { chosen: attachments, missing } = chooseAttachments(c.documents, o.requiredDocuments, cv);
+  const { chosen: attachments, missing, unmatched } = chooseAttachments(c.documents, o.requiredDocuments, cv);
 
   const formUrl = [o.applyMethod.url, o.officialUrl].find((u): u is string => !!u && isGoogleFormUrl(u)) ?? null;
   const useEmail = o.applyMethod.type === "email" || (o.applyMethod.type === "unknown" && !!o.applyMethod.email);
@@ -379,7 +379,8 @@ export const prepareApplication = Effect.fn("prepareApplication")(function* (id:
   // The email route already says when there is no CV to attach.
   const missingFlags = missing
     .filter((m) => !(route === "email" && m === "CV"))
-    .map((m) => `${m} is required but isn't in your vault; upload it on /profile`);
+    .map((m) => `${m} is required but isn't in your vault; upload it on /profile`)
+    .concat(unmatched.map((r) => `check by hand: "${truncate(r, 80)}" is required and isn't something I can attach`));
   prepared = { ...prepared, flags: [...prepared.flags, ...missingFlags] };
   if (prepared.draft) prepared = { ...prepared, draft: { ...prepared.draft, flags: prepared.flags } };
   yield* repo.save(id, prepared);

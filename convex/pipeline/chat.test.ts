@@ -162,4 +162,21 @@ describe("replyInThread failures", () => {
     expect(exit._tag).toBe("Failure");
     expect(repo.state.replies).toEqual([{ id: PENDING, content: "", flags: [], error: "worker blew up" }]);
   });
+
+  it("keeps a saved reply when the compaction after it dies", async () => {
+    const history = Array.from({ length: 31 }, (_, i) => message(i + 1, i % 2 ? "assistant" : "user", `m${i}`));
+    const repo = memoryRepo(history);
+    const llm = Layer.succeed(
+      Llm,
+      Llm.of({
+        structured: () => Effect.succeed({ reply: "Here you go.", isWriting: false, memory: [] }),
+        text: () => Effect.die(new Error("compaction defect")),
+      } as unknown as Llm["Service"]),
+    );
+    const result = await Effect.runPromise(
+      replyInThread(THREAD, PENDING).pipe(Effect.provide(Layer.mergeAll(repo.layer, llm, Web.fixtures({}).layer))),
+    );
+    expect(result.content).toBe("Here you go.");
+    expect(repo.state.replies).toEqual([{ id: PENDING, content: "Here you go.", flags: [], error: null }]);
+  });
 });

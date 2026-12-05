@@ -25,34 +25,64 @@ const REQUIREMENT_KINDS: ReadonlyArray<[RegExp, Kind, string]> = [
   [/reference|recommendation/i, "referenceLetter", "reference letter"],
   [/nysc|national youth service/i, "nysc", "NYSC certificate"],
   [/publication|paper|writing sample/i, "paper", "paper or writing sample"],
+  [
+    /ielts|toefl|\bpte\b|duolingo|\bgre\b|\bgmat\b|language (?:test|proficiency)|test (?:score|result)|(?<!degree |graduation |nysc |service )certificate/i,
+    "certificate",
+    "certificate or test result",
+  ],
 ];
 
+/** Things to upload that no vault kind covers, e.g. a passport scan. */
+const UPLOAD = /\b(?:copy|scan|proof|passport|id\b|identity|birth|letter|document|photo|portfolio|evidence)/i;
+/** Things written for the application, not uploaded from the vault. */
+const WRITTEN = /statement|essay|motivation|cover letter|proposal|personal|form\b/i;
+const ALTERNATIVES = /\bor\b|\beither\b|\//i;
+
 /**
- * The chosen CV plus one document for every document kind each requirement
- * names; a combined requirement ("transcript and degree certificate") is
- * checked kind by kind. `missing` lists kinds with no matching document, or
- * cut by the attachment cap. Free-text items (e.g. "personal statement") are
- * written, not uploaded, so they are not checked here.
+ * The chosen CV plus documents for what each requirement names.
+ * "Transcript and degree certificate" needs both; "transcript or degree
+ * certificate" is met by either. `missing` lists what the vault lacks or the
+ * attachment cap cut. `unmatched` lists upload requirements no vault kind
+ * covers (e.g. a passport scan) for the user to check by hand. Written items
+ * (statements, essays) are drafted, not uploaded, so they are not listed.
  */
 export function chooseAttachments(
   documents: ReadonlyArray<DocRef>,
   requiredDocuments: ReadonlyArray<string>,
   cv: DocRef | null,
-): { chosen: Array<DocRef>; missing: Array<string> } {
+): { chosen: Array<DocRef>; missing: Array<string>; unmatched: Array<string> } {
   const chosen: Array<DocRef> = cv ? [cv] : [];
   const missing: Array<string> = [];
-  const seen = new Set<Kind>();
+  const unmatched: Array<string> = [];
+  const seen = new Set<string>();
+  const find = (kind: Kind) => (kind === "cv" ? cv : (documents.find((d) => d.kind === kind) ?? null));
+  const attach = (doc: DocRef, label: string) => {
+    if (chosen.some((c) => c.id === doc.id)) return;
+    if (chosen.length < MAX_ATTACHMENTS) chosen.push(doc);
+    else missing.push(`${label} (over the ${MAX_ATTACHMENTS}-file limit)`);
+  };
   for (const requirement of requiredDocuments) {
-    for (const [pattern, kind, label] of REQUIREMENT_KINDS) {
-      if (!pattern.test(requirement) || seen.has(kind)) continue;
+    const matched = REQUIREMENT_KINDS.filter(([pattern]) => pattern.test(requirement));
+    if (matched.length === 0) {
+      if (UPLOAD.test(requirement) && !WRITTEN.test(requirement)) unmatched.push(requirement.trim());
+      continue;
+    }
+    if (matched.length > 1 && ALTERNATIVES.test(requirement)) {
+      const label = matched.map(([, , l]) => l).join(" or ");
+      if (seen.has(label)) continue;
+      seen.add(label);
+      const hit = matched.map(([, kind, l]) => ({ doc: find(kind), l })).find((m) => m.doc !== null);
+      if (hit?.doc) attach(hit.doc, hit.l);
+      else missing.push(label);
+      continue;
+    }
+    for (const [, kind, label] of matched) {
+      if (seen.has(kind)) continue;
       seen.add(kind);
-      const doc = kind === "cv" ? cv : documents.find((d) => d.kind === kind);
-      if (!doc) missing.push(label);
-      else if (!chosen.some((c) => c.id === doc.id)) {
-        if (chosen.length < MAX_ATTACHMENTS) chosen.push(doc);
-        else missing.push(`${label} (over the ${MAX_ATTACHMENTS}-file limit)`);
-      }
+      const doc = find(kind);
+      if (doc) attach(doc, label);
+      else missing.push(label);
     }
   }
-  return { chosen, missing };
+  return { chosen, missing, unmatched };
 }

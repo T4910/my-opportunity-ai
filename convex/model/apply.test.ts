@@ -192,6 +192,25 @@ describe("attachments", () => {
     expect(chosen.map((d) => d.id)).toEqual(["cv-fe", "tr"]);
     expect(missing).toEqual(["degree certificate"]);
   });
+
+  it("accepts either document when the requirement offers a choice", () => {
+    const { chosen, missing } = chooseAttachments(docs, ["Transcript or degree certificate"], docs[0]!);
+    expect(chosen.map((d) => d.id)).toEqual(["cv-fe", "tr"]);
+    expect(missing).toEqual([]);
+    expect(chooseAttachments([], ["Transcript / degree certificate"], null).missing).toEqual([
+      "transcript or degree certificate",
+    ]);
+  });
+
+  it("flags test certificates and uploads no vault kind covers", () => {
+    const result = chooseAttachments(
+      [],
+      ["English language test certificate", "Scan of passport data page", "Personal statement"],
+      null,
+    );
+    expect(result.missing).toEqual(["certificate or test result"]);
+    expect(result.unmatched).toEqual(["Scan of passport data page"]);
+  });
 });
 
 describe("formatPrepared", () => {

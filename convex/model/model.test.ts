@@ -204,6 +204,28 @@ describe("report provenance", () => {
     };
     expect(unverifiedFields(report, [page])).toEqual(["summary", "location", "funding", "requiredDocuments"]);
   });
+
+  it("rejects quotes that negate the claim, and claims pieced together from separate quotes", () => {
+    const text =
+      "Fully funded tuition and stipend are not available. Do not submit a CV. Tuition is covered. A stipend is paid.";
+    const report = {
+      ...base,
+      funding: "Tuition and stipend covered",
+      requiredDocuments: ["CV"],
+      evidence: [
+        { field: "funding", sourceUrl: PAGE, quote: "Fully funded tuition and stipend are not available." },
+        { field: "funding", sourceUrl: PAGE, quote: "Tuition is covered." },
+        { field: "funding", sourceUrl: PAGE, quote: "A stipend is paid." },
+        { field: "requiredDocuments", sourceUrl: PAGE, quote: "Do not submit a CV." },
+      ] as ResearchReport["evidence"],
+    };
+    const unverified = unverifiedFields(report, [{ url: PAGE, text }]);
+    expect(unverified).toContain("funding");
+    expect(unverified).toContain("requiredDocuments");
+    expect(
+      unverifiedFields({ ...report, funding: "Fully funded tuition and stipend" }, [{ url: PAGE, text }]),
+    ).toContain("funding");
+  });
 });
 
 describe("candidate merging", () => {

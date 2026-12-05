@@ -38,9 +38,18 @@ describe("redactSensitive", () => {
     ]) {
       expect(redactSensitive(safe, VALUES)).toBe(safe);
     }
+    // Date-shaped pieces of a longer number are not set aside.
+    expect(redactSensitive("call 06.12.34.56.78 today", {})).toBe(`call ${REDACTED_PHONE} today`);
     expect(redactSensitive("Deadline 2027-03-01; call 0703 555 1234 5", VALUES)).toBe(
       `Deadline 2027-03-01; call ${REDACTED_PHONE}`,
     );
+  });
+
+  it("matches a stored number written with a trunk zero", () => {
+    const stored = { phone: "+234 (0) 801 234 5678" };
+    for (const written of ["0801.23.45.678", "+2348012345678", "+234 (0) 801 234 5678"]) {
+      expect(redactSensitive(`call ${written}`, stored)).toBe("call {{phone}}");
+    }
   });
 
   it("matches other values case-insensitively", () => {

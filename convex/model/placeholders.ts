@@ -73,7 +73,12 @@ function valuePattern(name: string, value: string): RegExp | null {
   if (name.endsWith("phone")) {
     const digits = trimmed.replace(/\D/g, "");
     if (digits.length < 7) return null;
-    const local = digits.startsWith("234") ? digits.slice(3) : digits.startsWith("0") ? digits.slice(1) : null;
+    // "+234 (0) 801…" carries a trunk zero after the country code; drop it.
+    const local = digits.startsWith("234")
+      ? digits.slice(3).replace(/^0/, "")
+      : digits.startsWith("0")
+        ? digits.slice(1)
+        : null;
     const variants = new Set([digits]);
     if (local) for (const prefix of ["0", "234", "2340"]) variants.add(prefix + local);
     const spelled = [...variants].map((d) => d.split("").join(PHONE_GAP));
@@ -89,13 +94,17 @@ function valuePattern(name: string, value: string): RegExp | null {
  */
 const NOT_PHONES = new RegExp(
   [
-    String.raw`(?<!\d)\d{4}[-/.]\d{1,2}[-/.]\d{1,2}(?!\d)`, // 2027-03-01
-    String.raw`(?<!\d)\d{1,2}[-/.]\d{1,2}[-/.]\d{2,4}(?!\d)`, // 01/03/2027
-    String.raw`(?<!\d)\d{1,2}:\d{2}(?::\d{2})?(?!\d)`, // 23:59
-    String.raw`(?<!\d)(?:19|20)\d{2}\s*[-–—/]\s*(?:19|20)?\d{2}(?!\d)`, // 2022-2026, 2026/27
-    String.raw`(?<![\d.])\d{1,3}\.\d{1,2}(?![\d.])`, // 4.50
-    String.raw`(?<!\d)\d{1,3}(?:,\d{3})+(?:\.\d+)?(?!\d)`, // 1,500,000
-  ].join("|"),
+    String.raw`\d{4}[-/.]\d{1,2}[-/.]\d{1,2}`, // 2027-03-01
+    String.raw`\d{1,2}[-/.]\d{1,2}[-/.]\d{2,4}`, // 01/03/2027
+    String.raw`\d{1,2}:\d{2}(?::\d{2})?`, // 23:59
+    String.raw`(?:19|20)\d{2}\s*[-–—/]\s*(?:19|20)?\d{2}`, // 2022-2026, 2026/27
+    String.raw`\d{1,3}\.\d{1,2}`, // 4.50
+    String.raw`\d{1,3}(?:,\d{3})+(?:\.\d+)?`, // 1,500,000
+  ]
+    // Only whole expressions: one that runs on into more digits through
+    // punctuation ("06.12.34.56.78") is part of something longer, maybe a phone.
+    .map((p) => String.raw`(?<![\d,.:/-]|\d[-./]\s?)(?:${p})(?![\d,.:/-]?\d|[-./]\s?\d)`)
+    .join("|"),
   "g",
 );
 

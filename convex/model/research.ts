@@ -165,12 +165,19 @@ const MIN_QUOTE_CHARS = 12;
 /** A paraphrased summary needs this share of its words in the quoted evidence. */
 const SUMMARY_COVERAGE = 0.6;
 
+const NEGATION = /\b(?:no|not|never|none|nor|cannot|without|unavailable|ineligible|excluded?)\b|n['’]t\b/i;
+/** "Fully funded" and "fully funded … not available" disagree, whatever words they share. */
+const sameSense = (value: string, quote: string) => NEGATION.test(value) === NEGATION.test(quote);
+
 /**
  * Report fields outside `facts` that no fetched page backs up. A field is
  * verified only when the report quotes a fetched page for it, the quote is
- * really on that page, and the quote contains the field's words (all of them,
- * or most of them for the paraphrased summary). The apply method is checked
- * directly: the email or URL must appear on, or be, a fetched page.
+ * really on that page, agrees with the claim on negation, and contains the
+ * claim's words. Location, funding and each required document need one quote
+ * holding all their words; the paraphrased summary needs most of its words
+ * across its quotes, and every one of those quotes must agree with it. The
+ * apply method is checked directly: the email or URL must appear on, or be, a
+ * fetched page.
  */
 export function unverifiedFields(
   report: Pick<
@@ -191,21 +198,23 @@ export function unverifiedFields(
 
   const pageText = new Map<string, string>();
   for (const page of pages) pageText.set(canonicalUrl(page.url) ?? page.url, squash(page.text));
-  // Words of the quotes that really appear on the page they cite, per field.
-  const quoted = new Map<ReportField, Set<string>>();
+  // Quotes that really appear on the page they cite, per field.
+  const quotes = new Map<ReportField, Array<string>>();
   for (const item of report.evidence) {
     const text = pageText.get(canonicalUrl(item.sourceUrl) ?? item.sourceUrl);
     const quote = squash(item.quote);
     if (!text || quote.length < MIN_QUOTE_CHARS || !text.includes(quote)) continue;
-    const set = quoted.get(item.field) ?? new Set<string>();
-    for (const w of words(quote)) set.add(w);
-    quoted.set(item.field, set);
+    quotes.set(item.field, [...(quotes.get(item.field) ?? []), quote]);
   }
-  const covered = (field: ReportField, value: string, share = 1) => {
-    const have = quoted.get(field);
-    const need = words(value);
-    if (!have || need.length === 0) return false;
-    return need.filter((w) => have.has(w)).length / need.length >= share;
+  const share = (need: ReadonlyArray<string>, have: ReadonlySet<string>) =>
+    need.length === 0 ? 0 : need.filter((w) => have.has(w)).length / need.length;
+  /** One quote for this field agrees with the claim and holds all its words. */
+  const backedByOne = (field: ReportField, claim: string) =>
+    (quotes.get(field) ?? []).some((q) => sameSense(claim, q) && share(words(claim), new Set(words(q))) === 1);
+  const summaryBacked = () => {
+    const qs = quotes.get("summary") ?? [];
+    if (qs.length === 0 || !qs.every((q) => sameSense(report.summary, q))) return false;
+    return share(words(report.summary), new Set(qs.flatMap(words))) >= SUMMARY_COVERAGE;
   };
 
   const corpus = [...pageText.values()].join("\n");
@@ -216,10 +225,10 @@ export function unverifiedFields(
       pageUrls.has(canonicalUrl(report.applyUrl) ?? report.applyUrl) ||
       corpus.includes(report.applyUrl.toLowerCase()));
   const ok: Record<ReportField, boolean> = {
-    summary: covered("summary", report.summary, SUMMARY_COVERAGE),
-    location: covered("location", report.location),
-    funding: covered("funding", report.funding),
-    requiredDocuments: report.requiredDocuments.every((d) => covered("requiredDocuments", d)),
+    summary: summaryBacked(),
+    location: backedByOne("location", report.location),
+    funding: backedByOne("funding", report.funding),
+    requiredDocuments: report.requiredDocuments.every((d) => backedByOne("requiredDocuments", d)),
     applyMethod: applyOk,
   };
   return all.filter((f) => !ok[f]);

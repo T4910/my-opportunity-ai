@@ -72,9 +72,11 @@ reasons for them. Terms in **bold** are defined in [GLOSSARY.md](./GLOSSARY.md).
    report fields (summary, location, funding, required documents, how to apply) get
    provenance too. For each of the first four the report must give `evidence`: an
    exact quote and the fetched page it came from. A field counts as verified only
-   when the quote really is on that page and contains the field's words: all of
-   them for location, funding and each document, 60% for the paraphrased summary.
-   Negations count ("no tuition fees" is not backed by "tuition fees apply"). The
+   when the quote really is on that page, agrees with it on negation ("fully
+   funded" is not backed by "fully funded places are not available"), and
+   contains its words. Location, funding and each document need one quote holding
+   all their words; the paraphrased summary needs 60% across its quotes, and all
+   of them must agree with it. The
    apply method is checked directly: its email or URL must be on, or be, a
    fetched page. `unverifiedFields` lists the rest; they show ⚠ on the page and
    are marked "(unverified)" in drafting prompts.
@@ -192,8 +194,10 @@ Sensitive values reach models only as `{{placeholders}}`. Flags never quote an
 answer, since it may hold a filled-in value. An answer that isn't one of a
 question's choices stays on the sheet but is left out of the pre-fill link.
 Documents the opportunity requires but the vault lacks are flagged on every route,
-the CV included. A combined requirement ("transcript and degree certificate") is
-checked document by document.
+the CV included. "Transcript and degree certificate" needs both; "transcript or
+degree certificate" is met by either. Upload requirements no vault kind covers
+(a passport scan) are flagged to check by hand. A failed auto-compaction after a
+chat reply is logged and never touches the saved reply.
 
 ### Redaction boundaries
 
@@ -211,7 +215,8 @@ Two services redact everything that leaves the app, so no pipeline can forget
 match however they are written (up to three separators of any kind between
 digits, `+234…`, `+234 (0)…` or `0…`). Any other phone-like run of 10+ digits
 becomes "[phone number removed]", except dates, times, year ranges, decimals and
-amounts with thousands separators, which are set aside first.
+amounts with thousands separators, which are set aside first, but only as whole
+expressions: a date-shaped piece of a longer number (`06.12.34.56.78`) is not.
 
 ### Stuck work
 
