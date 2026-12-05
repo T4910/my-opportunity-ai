@@ -10,6 +10,7 @@ const NAV = [
   { to: "/", label: "Inbox" },
   { to: "/opportunities", label: "Opportunities" },
   { to: "/profile", label: "Profile" },
+  { to: "/settings/notifications", label: "Settings" },
 ] as const;
 
 function ThemeToggle() {

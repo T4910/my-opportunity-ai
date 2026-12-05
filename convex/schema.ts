@@ -366,6 +366,8 @@ export default defineSchema({
     reminderHourUtc: v.number(),
     digestWeekday: v.number(), // 0 = Sunday
     followUpDays: v.number(),
+    /** Lagos day ("YYYY-MM-DD") the daily reminder job last ran, so it runs once a day. */
+    lastDailyRunDay: v.optional(v.string()),
   }),
 
   reminderLog: defineTable({

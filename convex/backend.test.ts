@@ -251,3 +251,32 @@ describe("vault sources and samples", () => {
     ).rejects.toThrow(/name/);
   });
 });
+
+describe("reminders", () => {
+  // 07:00 UTC on Monday 7 Dec 2026 = 08:00 in Lagos.
+  const MONDAY_8AM = Date.UTC(2026, 11, 7, 7, 0);
+
+  it("runs once a day at the configured hour and logs what it sends", async () => {
+    const t = convexTest(schema, modules);
+    await t.mutation(internal.opportunities.saveFromPipeline, {
+      draft: { ...opportunityDraft, deadline: Date.UTC(2026, 11, 10, 22, 59, 59) },
+      existingId: null,
+    });
+    expect(await t.mutation(internal.reminders.claimDaily, { now: MONDAY_8AM - 3_600_000, force: false })).toBeNull();
+    const batch = await t.mutation(internal.reminders.claimDaily, { now: MONDAY_8AM, force: false });
+    expect(batch?.reminders.map((r) => r.offset)).toEqual([3]);
+    expect(batch?.digest).not.toBeNull();
+    expect(await t.mutation(internal.reminders.claimDaily, { now: MONDAY_8AM + 60_000, force: false })).toBeNull();
+    const forced = await t.mutation(internal.reminders.claimDaily, { now: MONDAY_8AM + 60_000, force: true });
+    expect(forced?.reminders).toEqual([]);
+  });
+
+  it("validates settings", async () => {
+    const t = convexTest(schema, modules);
+    const sessionToken = await withSession(t);
+    const base = { sessionToken, reminderOffsets: [7, 7, 1], reminderHourUtc: 7, digestWeekday: 1, followUpDays: 14 };
+    await t.mutation(api.reminders.saveSettings, base);
+    expect((await t.query(api.reminders.getSettings, { sessionToken })).reminderOffsets).toEqual([7, 1]);
+    await expect(t.mutation(api.reminders.saveSettings, { ...base, reminderHourUtc: 24 })).rejects.toThrow(/hour/);
+  });
+});

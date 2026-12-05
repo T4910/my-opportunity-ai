@@ -150,11 +150,11 @@ in v1 (Q15).
 (`convex/applications.ts` → `applyWorker.ts` → `pipeline/apply.ts`). One route is
 picked per opportunity:
 
-| Apply method | Output |
-|---|---|
-| email (or unknown with an address) | Gmail draft: CV for the suggested track plus documents the opportunity asks for |
-| Google Form | questions parsed from `FB_PUBLIC_LOAD_DATA_`, answered, pre-fill link built; date/time and invalid choices stay on the sheet |
-| portal, or a form that can't be read | copy-ready apply sheet |
+| Apply method                         | Output                                                                                                                       |
+| ------------------------------------ | ---------------------------------------------------------------------------------------------------------------------------- |
+| email (or unknown with an address)   | Gmail draft: CV for the suggested track plus documents the opportunity asks for                                              |
+| Google Form                          | questions parsed from `FB_PUBLIC_LOAD_DATA_`, answered, pre-fill link built; date/time and invalid choices stay on the sheet |
+| portal, or a form that can't be read | copy-ready apply sheet                                                                                                       |
 
 Every route ends with **flags**: things to check before sending (missing profile
 values, leftover slop findings, attachments that failed, choices to pick by hand).
@@ -172,12 +172,24 @@ compiled profile are also passed through `redactSensitive` before prompting.
 
 ## 7. Reminders (Q17)
 
-A daily cron at 07:00 UTC (08:00 WAT) sends one message listing every opportunity
-in `assessed`, `preparing` or `applied` whose deadline is exactly 28, 14, 7, 3, 1 or
-0 days away. Each `(opportunity, offset)` is sent once. ⚠️ marks unverified
-deadlines. A Monday digest lists everything open. An `applied` item with no update
-for 14 days gets one follow-up nudge. Offsets and hour are editable at
-`/settings/notifications`.
+An hourly cron (`convex/crons.ts` → `remindersWorker.tick`) does the work only at
+the configured hour (default 07:00 UTC, 08:00 in Lagos) and only once per Lagos day
+(`settings.lastDailyRunDay`). `reminders.claimDaily` decides everything in one
+transaction and logs before sending, so a crash can drop a reminder but never
+send it twice.
+
+- **Deadline reminders** for items not yet applied to (`captured` to `preparing`),
+  at 28/14/7/3/1/0 days. Only the tightest offset reached is sent, so an item
+  captured 5 days out gets the 7-day reminder once rather than three at once. Each
+  `(opportunity, offset, deadline)` is sent once; a moved deadline re-arms it.
+  Unprepared items get a ✍️ Prepare button.
+- **Weekly digest** on the configured weekday: counts by status and everything due
+  in the next 28 days.
+- **Follow-up nudge** once, 14 days after `appliedAt`.
+
+`/settings/notifications` edits the offsets, hour (shown in Lagos time), digest day
+and follow-up days. It also has a "send now" button. Daily crons prune expired
+sessions and old Telegram update ids, and a weekly cron prunes the reminder log.
 
 ## 8. General chat (Q30)
 
