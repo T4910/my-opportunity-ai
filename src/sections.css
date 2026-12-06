@@ -357,3 +357,86 @@ html[data-theme="dark"] {
     scroll-padding-inline-start: 14rem;
   }
 }
+
+/* ---------- checklist ---------- */
+/* A table with borders between all columns on wide screens. */
+.checklist th {
+  border-bottom: 1px solid var(--border);
+  border-right: 1px solid var(--border);
+  padding: 0.5rem 0.75rem;
+  text-align: left;
+  vertical-align: bottom;
+  font-weight: 400;
+  font-family: var(--font-mono);
+  font-size: 0.7rem;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: var(--muted-foreground);
+}
+.checklist td {
+  border-bottom: 1px solid var(--border);
+  border-right: 1px solid var(--border);
+  padding: 0.75rem;
+  vertical-align: top;
+}
+.checklist th:last-child,
+.checklist td:last-child {
+  border-right: 0;
+}
+.checklist tbody tr:last-child td {
+  border-bottom: 0;
+}
+.checklist td.check,
+.checklist td.remove {
+  text-align: center;
+}
+.checklist td.check {
+  padding-top: 0.9rem;
+}
+
+/* On a phone each row stacks: the box on the left, the task, then labelled cells. */
+@media (max-width: 47.99rem) {
+  .checklist thead {
+    display: none;
+  }
+  .checklist tbody tr {
+    display: grid;
+    grid-template-columns: 2.75rem 1fr 2.75rem;
+    border-bottom: 1px solid var(--border);
+  }
+  .checklist tbody tr:last-child {
+    border-bottom: 0;
+  }
+  .checklist td {
+    display: block;
+    border: 0;
+    padding: 0.5rem 0.75rem 0.5rem 0;
+  }
+  .checklist td.check {
+    grid-row: 1 / span 3;
+    padding: 0.85rem 0 0 0.75rem;
+    text-align: left;
+  }
+  .checklist td.task {
+    padding-top: 0.75rem;
+  }
+  .checklist td.remove {
+    grid-column: 3;
+    grid-row: 1;
+    padding: 0.4rem 0.25rem 0 0;
+  }
+  .checklist td[data-label] {
+    grid-column: 2 / span 2;
+  }
+  .checklist td[data-label]::before {
+    content: attr(data-label);
+    display: block;
+    margin-bottom: 0.25rem;
+    font-family: var(--font-mono);
+    font-size: 0.7rem;
+    color: var(--muted-foreground);
+  }
+  .checklist td[data-label="Do by"] {
+    padding-bottom: 0.85rem;
+  }
+}

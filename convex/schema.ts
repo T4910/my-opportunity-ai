@@ -128,6 +128,21 @@ export const tracker = v.object({
   costNote: v.union(v.string(), v.null()),
 });
 
+/** What a checklist task is, for its tag. */
+export const checklistKind = v.union(
+  v.literal("exam"),
+  v.literal("certificate"),
+  v.literal("program"),
+  v.literal("experience"),
+  v.literal("leadership"),
+  v.literal("conference"),
+  v.literal("publication"),
+  v.literal("document"),
+  v.literal("other"),
+);
+
+export const priority = v.union(v.literal("high"), v.literal("medium"), v.literal("low"));
+
 export const intakeSource = v.union(v.literal("telegram"), v.literal("web"), v.literal("discovery"), v.literal("chat"));
 
 /** The message (text and/or screenshot) that started research on an opportunity. */
@@ -589,6 +604,40 @@ export default defineSchema({
     payload: v.string(), // JSON, validated on accept
     status: v.union(v.literal("pending"), v.literal("accepted"), v.literal("rejected")),
   }).index("by_status", ["status"]),
+
+  // ---- checklist ----------------------------------------------------------
+  /**
+   * Things to do that raise the chances across several opportunities at once
+   * (pipeline/checklist.ts). The reviewer's open items are replaced on each
+   * run; done and dismissed ones are kept so they're never suggested again.
+   */
+  checklist: defineTable({
+    task: v.string(),
+    detail: v.string(),
+    kind: checklistKind,
+    priority,
+    /** The opportunities this raises the chances for. */
+    helps: v.array(v.id("opportunities")),
+    /** An opportunity on the list that is itself the step, e.g. a conference that helps a fellowship. */
+    via: v.union(v.id("opportunities"), v.null()),
+    /** When to finish it by: before the earliest deadline it helps with. */
+    doBy: v.union(v.number(), v.null()),
+    doByText: v.string(),
+    source: v.union(v.literal("reviewer"), v.literal("owner")),
+    status: v.union(v.literal("open"), v.literal("done"), v.literal("dismissed")),
+    doneAt: v.union(v.number(), v.null()),
+    /** textKey(task), to match a suggestion against what's already on the list. */
+    key: v.string(),
+    updatedAt: v.number(),
+  }).index("by_status", ["status"]),
+
+  /** One row: the last checklist run. */
+  checklistState: defineTable({
+    startedAt: v.union(v.number(), v.null()),
+    finishedAt: v.union(v.number(), v.null()),
+    summary: v.string(),
+    error: v.union(v.string(), v.null()),
+  }),
 
   // ---- discovery --------------------------------------------------------
   watchSources: defineTable({
