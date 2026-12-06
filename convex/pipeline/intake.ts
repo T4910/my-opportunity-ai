@@ -19,7 +19,7 @@ import {
   verifyCitations,
 } from "../model/research";
 import { AssessmentOutput, Extraction, ResearchReport, type Candidate } from "../model/schemas";
-import type { OpportunityCard } from "../model/telegram";
+import type { OpportunityCard, SeenCard } from "../model/telegram";
 import { canonicalUrl, dedupeKey, extractUrls, parseDeadline, truncate } from "../model/text";
 import { StoreError } from "../services/errors";
 import { Llm, imagePart } from "../services/Llm";
@@ -38,8 +38,14 @@ export class IntakeRepo extends Context.Service<
      * atomically. With `targetId` (a retry), updates that row.
      */
     save(draft: OpportunityDraft, targetId?: Id<"opportunities">): Effect.Effect<Id<"opportunities">, StoreError>;
-    /** Notes research that failed for a candidate saved unscored, so it is retried later. */
-    recordResearchFailure(failure: ResearchFailure): Effect.Effect<void, StoreError>;
+    /**
+     * Notes research that failed for a candidate saved unscored, so it is
+     * retried later. False when nothing was recorded: the opportunity was
+     * already scored, and its saved details stand.
+     */
+    recordResearchFailure(failure: ResearchFailure): Effect.Effect<boolean, StoreError>;
+    /** For each candidate, the saved opportunity it already is when research should not run again (model/lookup.ts). */
+    findSeen(candidates: ReadonlyArray<Candidate>): Effect.Effect<Array<SeenCard | null>, StoreError>;
   }
 >()("opportunitist/pipeline/IntakeRepo") {
   // Return types are spelled out to avoid a circular inference through `internal`.
@@ -63,7 +69,18 @@ export class IntakeRepo extends Context.Service<
               ...failure,
               candidate: { ...failure.candidate, urls: [...failure.candidate.urls] },
             }),
-          ).pipe(Effect.asVoid),
+          ).pipe(Effect.map((id) => id !== null)),
+        findSeen: (candidates) =>
+          call<Array<SeenCard | null>>("findSeen", () =>
+            ctx.runQuery(internal.opportunities.seenFor, {
+              candidates: candidates.map((c) => ({
+                title: c.title,
+                organization: c.organization,
+                urls: [...c.urls],
+                deadlineIso: c.deadlineIso,
+              })),
+            }),
+          ),
       }),
     );
   }
@@ -76,6 +93,10 @@ export type IntakeInput = {
   imageStorageId: Id<"_storage"> | null;
   /** Where a later retry reports back; null when the work came from the web or discovery. */
   telegramChatId?: number | null;
+  /** Research candidates even when they are already saved. */
+  forceResearch?: boolean;
+  /** "Research again" on this opportunity: a single candidate updates it. */
+  targetId?: Id<"opportunities">;
 };
 
 export type ResearchFailure = {
@@ -100,6 +121,10 @@ export type IntakeResult = {
   failures: Array<string>;
   /** Candidates left out because the post listed more than MAX_CANDIDATES. */
   skipped: Array<string>;
+  /** Candidates already saved and decided on (or checked recently): not researched again. */
+  seen: Array<SeenCard>;
+  /** Research that failed for opportunities already scored: their saved details stand, nothing is retried. */
+  refreshFailures: Array<string>;
 };
 
 const fetchable = (url: string) => {
@@ -361,7 +386,7 @@ export const runIntake = Effect.fn("runIntake")(function* (input: IntakeInput) {
     messages: [{ role: "user", content }],
   });
   if (!extraction.isOpportunity || extraction.candidates.length === 0) {
-    return { cards: [], failures: [], skipped: [] } satisfies IntakeResult;
+    return { cards: [], failures: [], skipped: [], seen: [], refreshFailures: [] } satisfies IntakeResult;
   }
 
   return yield* researchCandidates(extraction.candidates, input);
@@ -375,21 +400,42 @@ export const researchCandidates = Effect.fn("researchCandidates")(function* (
   found: ReadonlyArray<Candidate>,
   input: IntakeInput,
 ) {
+  const repo = yield* IntakeRepo;
   const unique = dedupeCandidates(found);
-  const candidates = unique.slice(0, MAX_CANDIDATES);
-  const skipped = unique.slice(MAX_CANDIDATES).map((c) => c.title);
+  // Already saved and decided on: say so instead of paying for research again.
+  const matches = input.forceResearch
+    ? unique.map(() => null)
+    : yield* repo.findSeen(unique).pipe(Effect.orElseSucceed(() => unique.map(() => null)));
+  const seen: Array<SeenCard> = [];
+  const fresh: Array<Candidate> = [];
+  unique.forEach((candidate, i) => {
+    const match = matches[i] ?? null;
+    if (!match) fresh.push(candidate);
+    else if (!seen.some((s) => s.id === match.id)) seen.push(match);
+  });
+  const candidates = fresh.slice(0, MAX_CANDIDATES);
+  const skipped = fresh.slice(MAX_CANDIDATES).map((c) => c.title);
+  // "Research again" on one opportunity updates it, if the post still reads as that one opportunity.
+  const targetId = input.targetId && candidates.length === 1 ? input.targetId : undefined;
   const failures: Array<string> = [];
-  const cards = yield* Effect.forEach(
+  const refreshFailures: Array<string> = [];
+  const researched = yield* Effect.forEach(
     candidates,
     (candidate) =>
-      processCandidate(candidate, input).pipe(
+      processCandidate(candidate, input, targetId).pipe(
+        Effect.map((card): OpportunityCard | null => card),
         Effect.catch((error) =>
           Effect.gen(function* () {
-            failures.push(`${candidate.title}: ${error.message}`);
+            const failure = `${candidate.title}: ${error.message}`;
             yield* Effect.logWarning(`research failed for ${candidate.title}: ${error.message}`);
+            // Researching a saved opportunity again: it stays as it was.
+            if (targetId) {
+              refreshFailures.push(failure);
+              return null;
+            }
             const card = yield* saveUnresearched(candidate, input);
             const repo = yield* IntakeRepo;
-            yield* repo
+            const recorded = yield* repo
               .recordResearchFailure({
                 opportunityId: card.id as Id<"opportunities">,
                 candidate,
@@ -402,7 +448,12 @@ export const researchCandidates = Effect.fn("researchCandidates")(function* (
                 error: error.message,
                 attempts: attemptsOf(error),
               })
-              .pipe(Effect.catch((e) => Effect.logError(`could not record research failure: ${e.message}`)));
+              .pipe(
+                Effect.catch((e) =>
+                  Effect.logError(`could not record research failure: ${e.message}`).pipe(Effect.as(true)),
+                ),
+              );
+            (recorded ? failures : refreshFailures).push(failure);
             return card;
           }),
         ),
@@ -411,7 +462,9 @@ export const researchCandidates = Effect.fn("researchCandidates")(function* (
   );
   // Two candidates can still resolve to one saved opportunity (e.g. the same
   // official page); report it once.
-  const seen = new Set<string>();
-  const distinct = cards.filter((card) => !seen.has(card.id) && seen.add(card.id));
-  return { cards: distinct, failures, skipped } satisfies IntakeResult;
+  const reported = new Set<string>();
+  const distinct = researched.filter(
+    (card): card is OpportunityCard => card !== null && !reported.has(card.id) && !!reported.add(card.id),
+  );
+  return { cards: distinct, failures, skipped, seen, refreshFailures } satisfies IntakeResult;
 });

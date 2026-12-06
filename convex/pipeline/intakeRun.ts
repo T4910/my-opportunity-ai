@@ -69,19 +69,27 @@ export const processIntakeRun = Effect.fn("processIntakeRun")(function* (run: Do
       source: run.source,
       imageStorageId,
       telegramChatId: chatId,
+      forceResearch: run.input.forceResearch ?? false,
+      ...(run.input.targetId ? { targetId: run.input.targetId } : {}),
     });
     yield* io.finish({
       status: "done",
-      opportunityIds: result.cards.map((c) => c.id as Id<"opportunities">),
+      opportunityIds: [...result.cards, ...result.seen].map((c) => c.id as Id<"opportunities">),
       error: result.failures.length ? result.failures.join("\n") : null,
     });
 
     const now = yield* Clock.currentTimeMillis;
-    for (const message of formatRunResult(result.cards, io.siteUrl, now)) yield* notify(message);
+    for (const message of formatRunResult(result.cards, io.siteUrl, now, result.seen)) yield* notify(message);
     if (result.failures.length) {
       yield* notify({
         text: `⚠️ Research failed for ${result.failures.length} item(s); they were saved unscored and I'll retry them automatically:\n${escapeHtml(truncate(result.failures.join("\n"), 800))}`,
         buttons: RETRY_BUTTONS,
+      });
+    }
+    if (result.refreshFailures.length) {
+      yield* notify({
+        text: `⚠️ Couldn't research ${result.refreshFailures.length} item(s) again; what I saved before is unchanged. Press 🔄 Research again later to retry:\n${escapeHtml(truncate(result.refreshFailures.join("\n"), 800))}`,
+        buttons: [],
       });
     }
     if (result.skipped.length) {

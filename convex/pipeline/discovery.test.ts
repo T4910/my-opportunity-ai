@@ -69,7 +69,8 @@ function memoryRepo() {
           saved.push(draft.title);
           return `opp${saved.length}` as Id<"opportunities">;
         }),
-      recordResearchFailure: () => Effect.void,
+      recordResearchFailure: () => Effect.succeed(true),
+      findSeen: (cs) => Effect.succeed(cs.map(() => null)),
     }),
   );
   return { layer, saved };
@@ -126,7 +127,8 @@ describe("discovery budget", () => {
       IntakeRepo.of({
         profileContext: () => Effect.succeed({ compiled: "", tracks: [] }),
         save: () => Effect.fail(new StoreError({ message: "db down", cause: null })),
-        recordResearchFailure: () => Effect.void,
+        recordResearchFailure: () => Effect.succeed(true),
+        findSeen: (cs) => Effect.succeed(cs.map(() => null)),
       }),
     );
     let charged = 0;
