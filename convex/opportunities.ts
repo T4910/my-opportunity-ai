@@ -273,7 +273,12 @@ const toSeenCard = (o: Doc<"opportunities">): SeenCard => ({
 
 /** The saved opportunity a new candidate already is, when it shouldn't be researched again. */
 export const seenFor = internalQuery({
-  args: { title: v.string(), organization: v.string(), urls: v.array(v.string()) },
+  args: {
+    title: v.string(),
+    organization: v.string(),
+    urls: v.array(v.string()),
+    deadlineIso: v.optional(v.union(v.string(), v.null())),
+  },
   handler: async (ctx, candidate): Promise<SeenCard | null> => {
     const rows = await ctx.db.query("opportunities").collect();
     const match = findSeen(candidate, rows);
@@ -290,20 +295,26 @@ export const lookup = internalQuery({
   },
 });
 
-/** "Research again" on an already-seen opportunity: a new intake run from its saved post. */
+/**
+ * "Research again" on an already-seen opportunity: a new intake run about this
+ * one opportunity (name, organisation, link, summary), not the whole post it
+ * came from, which may have listed others.
+ */
 export const researchAgain = internalMutation({
   args: { id: v.id("opportunities"), telegramChatId: v.union(v.number(), v.null()) },
   handler: async (ctx, { id, telegramChatId }) => {
     const o = await ctx.db.get(id);
     if (!o) return null;
     const link = o.officialUrl ?? o.applyMethod.url;
-    const text = o.intake.text.trim() || [o.title, o.organization, link].filter(Boolean).join("\n");
+    const text = [`${o.title}${o.organization ? ` — ${o.organization}` : ""}`, link, o.summary]
+      .filter(Boolean)
+      .join("\n");
     await enqueueIntake(ctx, {
       source: "telegram",
-      text: link && !text.includes(link) ? `${text}\n${link}` : text,
+      text,
       telegramChatId,
       telegramFileId: null,
-      imageStorageId: o.intake.imageStorageId,
+      imageStorageId: null,
       forceResearch: true,
     });
     return { title: o.title };

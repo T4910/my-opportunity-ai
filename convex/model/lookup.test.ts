@@ -1,6 +1,14 @@
 import { describe, expect, it } from "vite-plus/test";
 import type { Id } from "../_generated/dataModel";
-import { findSeen, isSettled, RECHECK_AFTER_MS, searchOpportunities, skipResearchFor, statusSummary, type LookupRow } from "./lookup";
+import {
+  findSeen,
+  isSettled,
+  RECHECK_AFTER_MS,
+  searchOpportunities,
+  skipResearchFor,
+  statusSummary,
+  type LookupRow,
+} from "./lookup";
 import { formatFind, formatRunResult, formatSeen, parseCallback, parseCommand } from "./telegram";
 import { dedupeKey } from "./text";
 
@@ -34,6 +42,7 @@ const row = (over: Partial<LookupRow> = {}): LookupRow => {
     preparedAt: undefined,
     deadline: null,
     review: undefined,
+    cycleYear: 2027,
     ...over,
   };
 };
@@ -49,7 +58,9 @@ describe("statusSummary", () => {
     expect(statusSummary(row())).toBe("Checked on 3 Dec 2026: 72/100 (possible). Nothing done yet.");
     expect(
       statusSummary(
-        row({ assessment: { ...row().assessment!, verdict: "ineligible", reasons: ["Needs 2 years' work experience"] } }),
+        row({
+          assessment: { ...row().assessment!, verdict: "ineligible", reasons: ["Needs 2 years' work experience"] },
+        }),
       ),
     ).toBe("I told you you're ineligible (Needs 2 years' work experience).");
     expect(statusSummary(row({ status: "preparing" }))).toBe("You're preparing it.");
@@ -61,7 +72,11 @@ describe("statusSummary", () => {
 describe("searchOpportunities", () => {
   const rows = [
     row(),
-    row({ _id: "opp2" as Id<"opportunities">, title: "MSc Artificial Intelligence", organization: "University of Edinburgh" }),
+    row({
+      _id: "opp2" as Id<"opportunities">,
+      title: "MSc Artificial Intelligence",
+      organization: "University of Edinburgh",
+    }),
   ];
   it("matches word prefixes in title and organisation", () => {
     expect(searchOpportunities("chevening", rows).map((r) => r._id)).toEqual(["opp1"]);
@@ -75,13 +90,34 @@ describe("searchOpportunities", () => {
 describe("findSeen", () => {
   it("matches by official or application link, then by name and organisation", () => {
     const rows = [row()];
-    expect(findSeen({ title: "Something else", organization: "", urls: ["http://chevening.org/scholarships"] }, rows)).toBe(rows[0]);
+    expect(
+      findSeen({ title: "Something else", organization: "", urls: ["http://chevening.org/scholarships"] }, rows),
+    ).toBe(rows[0]);
     expect(findSeen({ title: "x", organization: "", urls: ["https://apply.chevening.org/"] }, rows)).toBe(rows[0]);
-    expect(findSeen({ title: "The Chevening Scholarship", organization: "UK Government", urls: [] }, rows)).toBe(rows[0]);
+    expect(findSeen({ title: "The Chevening Scholarship", organization: "UK Government", urls: [] }, rows)).toBe(
+      rows[0],
+    );
     // A blank organisation on either side still matches the name.
     expect(findSeen({ title: "Chevening Scholarship", organization: "", urls: [] }, rows)).toBe(rows[0]);
     expect(findSeen({ title: "Chevening Scholarship", organization: "Someone Else", urls: [] }, rows)).toBeNull();
     expect(findSeen({ title: "Commonwealth Scholarship", organization: "UK Government", urls: [] }, rows)).toBeNull();
+  });
+});
+
+describe("new cycles", () => {
+  it("doesn't call a later year's post the one already saved", () => {
+    const rows = [row({ status: "applied" })];
+    const post = { title: "Chevening Scholarship", organization: "UK Government", urls: [] };
+    expect(findSeen({ ...post, deadlineIso: "2027-11-05" }, rows)).toBe(rows[0]);
+    expect(findSeen({ ...post, deadlineIso: "2028-11-05" }, rows)).toBeNull();
+    expect(findSeen({ ...post, deadlineIso: null }, rows)).toBe(rows[0]);
+  });
+
+  it("researches again once the deadline has passed, unless you applied", () => {
+    const closed = { deadline: NOW - DAY };
+    expect(skipResearchFor(row({ ...closed, status: "skipped" }), NOW)).toBe(false);
+    expect(skipResearchFor(row({ ...closed, status: "later" }), NOW)).toBe(false);
+    expect(skipResearchFor(row({ ...closed, status: "applied" }), NOW)).toBe(true);
   });
 });
 
@@ -100,7 +136,13 @@ describe("skipResearchFor", () => {
 });
 
 describe("Telegram: /find and already seen", () => {
-  const card = { id: "opp1", title: "Chevening <Scholarship>", organization: "UK Gov", summary: "You applied on 3 Mar 2026.", settled: true };
+  const card = {
+    id: "opp1",
+    title: "Chevening <Scholarship>",
+    organization: "UK Gov",
+    summary: "You applied on 3 Mar 2026.",
+    settled: true,
+  };
 
   it("parses /find and the research-again button", () => {
     expect(parseCommand("/find chevening uk")).toEqual({ name: "find", text: "chevening uk" });

@@ -42,7 +42,11 @@ const opportunity = (status: "applied" | "assessed", assessedAt: number) => ({
   sources: [],
   unverifiedFields: [],
   dedupeKey: dedupeKey({ title: "Chevening Scholarship", organization: "UK Government", cycleYear: 2027 }),
-  intake: { source: "telegram" as const, text: "Chevening is open! https://www.chevening.org/scholarships", imageStorageId: null },
+  intake: {
+    source: "telegram" as const,
+    text: "Chevening is open! https://www.chevening.org/scholarships",
+    imageStorageId: null,
+  },
   status,
   outcome: null,
   appliedAt: status === "applied" ? Date.UTC(2026, 2, 3, 12) : null,
@@ -92,7 +96,10 @@ describe("already seen", () => {
     expect(runs).toHaveLength(1);
     expect(runs[0]).toMatchObject({
       telegramChatId: 42,
-      input: { forceResearch: true, text: "Chevening is open! https://www.chevening.org/scholarships" },
+      input: {
+        forceResearch: true,
+        text: "Chevening Scholarship — UK Government\nhttps://www.chevening.org/scholarships",
+      },
     });
   });
 });

@@ -29,6 +29,7 @@ export type LookupRow = Pick<
   | "statusChangedAt"
   | "preparedAt"
   | "deadline"
+  | "cycleYear"
   | "review"
 >;
 
@@ -111,10 +112,34 @@ export function searchOpportunities<R extends LookupRow>(query: string, rows: Re
 
 // ---- matching a new post ------------------------------------------------------------
 
-export type SeenCandidate = { title: string; organization: string; urls: ReadonlyArray<string> };
+export type SeenCandidate = {
+  title: string;
+  organization: string;
+  urls: ReadonlyArray<string>;
+  /** The post's deadline, when it gives a full date: a later year means a new cycle. */
+  deadlineIso?: string | null;
+};
 
-/** An official or application link shared, else the same name and organisation (either blank allowed). */
+const yearOf = (ms: number | null) => (ms === null ? null : new Date(ms).getUTCFullYear());
+
+/** The saved opportunity is an earlier cycle than the post (its year, or its deadline's, is before the post's). */
+function earlierCycle(o: LookupRow, deadlineIso: string | null | undefined): boolean {
+  const postYear = deadlineIso ? Number(deadlineIso.slice(0, 4)) : Number.NaN;
+  const savedYear = o.cycleYear ?? yearOf(o.deadline);
+  return Number.isFinite(postYear) && savedYear !== null && postYear > savedYear;
+}
+
+/**
+ * An official or application link shared, else the same name and organisation
+ * (either blank allowed). A saved earlier cycle doesn't count: the new one is
+ * researched.
+ */
 export function findSeen<R extends LookupRow>(candidate: SeenCandidate, rows: ReadonlyArray<R>): R | null {
+  const match = matchSeen(candidate, rows);
+  return match && !earlierCycle(match, candidate.deadlineIso) ? match : null;
+}
+
+function matchSeen<R extends LookupRow>(candidate: SeenCandidate, rows: ReadonlyArray<R>): R | null {
   const urls = new Set(candidate.urls.map((u) => canonicalUrl(u)).filter((u): u is string => !!u));
   const byUrl = rows.find((o) =>
     [o.officialUrl, o.applyMethod.url].some((u) => {
@@ -143,10 +168,18 @@ export function isSettled(o: LookupRow): boolean {
     : o.assessment?.verdict === "ineligible";
 }
 
-/** Research is skipped for a match decided on, or checked in the last 30 days; older ones are researched again. */
+/** Undecided matches checked longer ago than this are researched again. */
 export const RECHECK_AFTER_MS = 30 * DAY;
 
+const APPLIED = new Set<LookupRow["status"]>(["applied", "interviewing", "outcome"]);
+
+/**
+ * Research is skipped for a match decided on, or checked in the last 30 days.
+ * Not when its deadline has passed and it wasn't applied to: the post is most
+ * likely the next cycle.
+ */
 export function skipResearchFor(o: LookupRow, now: number): boolean {
+  if (o.deadline !== null && o.deadline < now && !APPLIED.has(o.status)) return false;
   if (isSettled(o)) return true;
   return o.assessment !== null && now - o.assessment.assessedAt < RECHECK_AFTER_MS;
 }

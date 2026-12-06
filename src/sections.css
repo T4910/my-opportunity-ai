@@ -342,3 +342,18 @@ html[data-theme="dark"] {
   padding-inline: 0.5rem;
   font-size: 0.75rem;
 }
+/* Touch screens keep the 40px tap target. */
+@media (pointer: coarse) {
+  .tracker select {
+    height: 2.5rem;
+  }
+}
+/* Keyboard focus scrolls a control clear of the pinned Opportunity column (w-44, sm:w-56). */
+.tracker {
+  scroll-padding-inline-start: 11rem;
+}
+@media (min-width: 40rem) {
+  .tracker {
+    scroll-padding-inline-start: 14rem;
+  }
+}

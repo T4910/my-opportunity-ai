@@ -72,6 +72,7 @@ export class IntakeRepo extends Context.Service<
               title: candidate.title,
               organization: candidate.organization,
               urls: [...candidate.urls],
+              deadlineIso: candidate.deadlineIso,
             }),
           ),
       }),
@@ -395,9 +396,7 @@ export const researchCandidates = Effect.fn("researchCandidates")(function* (
   const seen: Array<SeenCard> = [];
   const fresh: Array<Candidate> = [];
   for (const candidate of unique) {
-    const match = input.forceResearch
-      ? null
-      : yield* repo.findSeen(candidate).pipe(Effect.orElseSucceed(() => null));
+    const match = input.forceResearch ? null : yield* repo.findSeen(candidate).pipe(Effect.orElseSucceed(() => null));
     if (match && !seen.some((s) => s.id === match.id)) seen.push(match);
     else if (!match) fresh.push(candidate);
   }
