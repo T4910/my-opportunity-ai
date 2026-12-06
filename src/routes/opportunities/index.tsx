@@ -1,30 +1,84 @@
 import { createFileRoute, Link } from "@tanstack/react-router";
 import { api } from "../../../convex/_generated/api";
 import { useOwnerQuery } from "#/lib/convex";
+import { STATUS_LABELS } from "../../../convex/model/review";
+import { cn } from "#/lib/utils";
 import { Deadline, Empty, Loading, Score, StatusTag } from "#/components/ui-bits";
+import { TrackerTable } from "#/components/TrackerTable";
 
-const FILTERS = ["all", "assessed", "preparing", "applied", "interviewing", "captured", "skipped", "outcome"] as const;
+const FILTERS = [
+  "all",
+  "assessed",
+  "preparing",
+  "later",
+  "applied",
+  "interviewing",
+  "captured",
+  "skipped",
+  "outcome",
+] as const;
 type Filter = (typeof FILTERS)[number];
 
-function Opportunities() {
-  const { status } = Route.useSearch();
-  const rows = useOwnerQuery(api.opportunities.list, status === "all" ? {} : { status });
+const VIEWS = ["list", "table"] as const;
+type View = (typeof VIEWS)[number];
+const VIEW_LABELS: Record<View, string> = { list: "List", table: "Tracker" };
 
+function ViewSwitch({ view, status }: { view: View; status: Filter }) {
+  return (
+    <div role="group" aria-label="View" className="flex shrink-0 border">
+      {VIEWS.map((v) => (
+        <Link
+          key={v}
+          to="/opportunities"
+          search={{ status, view: v }}
+          aria-current={v === view ? "page" : undefined}
+          className={cn(
+            "tap meta px-2.5 py-1 no-underline hover:text-foreground",
+            v !== VIEWS[0] && "border-l",
+            v === view && "bg-card text-foreground",
+          )}
+        >
+          {VIEW_LABELS[v]}
+        </Link>
+      ))}
+    </div>
+  );
+}
+
+function Opportunities() {
+  const { status, view = "list" } = Route.useSearch();
   return (
     <div className="space-y-4">
-      <div className="flex flex-wrap gap-2">
-        {FILTERS.map((f) => (
-          <Link
-            key={f}
-            to="/opportunities"
-            search={{ status: f }}
-            className="tap meta rounded-sm border px-2 py-1 no-underline hover:text-foreground"
-            activeProps={{ className: "bg-card text-foreground" }}
-          >
-            {f}
-          </Link>
-        ))}
+      <div className="flex flex-wrap items-start justify-between gap-2">
+        <ViewSwitch view={view} status={status} />
+        {view === "list" ? (
+          <div className="flex flex-wrap gap-2 sm:justify-end">
+            {FILTERS.map((f) => (
+              <Link
+                key={f}
+                to="/opportunities"
+                search={{ status: f, view }}
+                className="tap meta rounded-sm border px-2 py-1 no-underline hover:text-foreground"
+                activeProps={{ className: "bg-card text-foreground" }}
+                activeOptions={{ includeSearch: true }}
+              >
+                {f === "all" ? f : STATUS_LABELS[f]}
+              </Link>
+            ))}
+          </div>
+        ) : (
+          <p className="meta self-center">saved for later and preparing</p>
+        )}
       </div>
+      {view === "table" ? <TrackerTable /> : <OpportunityList status={status} />}
+    </div>
+  );
+}
+
+function OpportunityList({ status }: { status: Filter }) {
+  const rows = useOwnerQuery(api.opportunities.list, status === "all" ? {} : { status });
+  return (
+    <>
       {rows === undefined ? (
         <Loading />
       ) : rows.length === 0 ? (
@@ -57,13 +111,15 @@ function Opportunities() {
           ))}
         </ul>
       )}
-    </div>
+    </>
   );
 }
 
 export const Route = createFileRoute("/opportunities/")({
-  validateSearch: (search: Record<string, unknown>): { status: Filter } => ({
+  /** `view` is left out of URLs for the default list. */
+  validateSearch: (search: Record<string, unknown>): { status: Filter; view?: View } => ({
     status: FILTERS.includes(search.status as Filter) ? (search.status as Filter) : "all",
+    ...(search.view === "table" ? { view: "table" as const } : {}),
   }),
   component: Opportunities,
 });

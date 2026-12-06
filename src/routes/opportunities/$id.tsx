@@ -1,5 +1,5 @@
-import { createFileRoute, Link } from "@tanstack/react-router";
-import { useEffect, useState } from "react";
+import { createFileRoute, Link, useNavigate } from "@tanstack/react-router";
+import { useEffect, useRef, useState } from "react";
 import type { Doc, Id } from "../../../convex/_generated/dataModel";
 import { api } from "../../../convex/_generated/api";
 import { applyTarget } from "#/lib/apply";
@@ -7,11 +7,19 @@ import { errorMessage, useOwnerMutation, useOwnerQuery } from "#/lib/convex";
 import { Button } from "#/components/ui/button";
 import { ApplicationPanel } from "#/components/ApplicationPanel";
 import { Deadline, Empty, formatDate, Item, ItemList, Loading, Score, Section, StatusTag } from "#/components/ui-bits";
+import {
+  READINESS_LABELS,
+  STATUS_LABELS,
+  TRACKED_STATUSES,
+  trackerCost,
+  trackerTodos,
+} from "../../../convex/model/review";
 
 type Opportunity = Doc<"opportunities">;
 const STATUSES: ReadonlyArray<Opportunity["status"]> = [
   "assessed",
   "preparing",
+  "later",
   "applied",
   "interviewing",
   "outcome",
@@ -127,7 +135,7 @@ function StatusControl({ opportunity }: { opportunity: Opportunity }) {
             className="meta rounded-sm border px-2 py-1 hover:text-foreground disabled:bg-card disabled:text-foreground"
             onClick={() => (s === "outcome" ? setChoosingOutcome(true) : run(s))}
           >
-            {s === "outcome" && opportunity.outcome ? `outcome: ${opportunity.outcome}` : s}
+            {s === "outcome" && opportunity.outcome ? `outcome: ${opportunity.outcome}` : STATUS_LABELS[s]}
           </button>
         ))}
         {error && <span className="meta text-bad">{error}</span>}
@@ -154,6 +162,151 @@ function StatusControl({ opportunity }: { opportunity: Opportunity }) {
   );
 }
 
+/** The reviewer's findings: readiness, what to do, next deadline and costs, with "review now". */
+function ReviewSection({ opportunity: o }: { opportunity: Opportunity }) {
+  const status = useOwnerQuery(api.reviews.status, { id: o._id });
+  const reviewNow = useOwnerMutation(api.reviews.reviewNow);
+  const [error, setError] = useState<string | null>(null);
+  const r = o.review;
+  if (!r && !TRACKED_STATUSES.includes(o.status)) return null;
+  const reviewing = status?.reviewing ?? false;
+  const todos = trackerTodos(r, o.tracker);
+  const cost = trackerCost(r, o.tracker);
+  const action = (
+    <Button
+      size="sm"
+      variant="outline"
+      disabled={reviewing}
+      onClick={() => {
+        setError(null);
+        void reviewNow({ id: o._id }).catch((e) => setError(errorMessage(e)));
+      }}
+    >
+      {reviewing ? "reviewing…" : r ? "Review again" : "Review now"}
+    </Button>
+  );
+  return (
+    <Section title="Review" aside={action}>
+      {error && <p className="meta mb-2 text-bad">{error}</p>}
+      {status?.failure && !reviewing && (
+        <p className="meta mb-2 text-bad">
+          Last review failed; I'll retry automatically. {status.failure.error.slice(0, 200)}
+        </p>
+      )}
+      {!r ? (
+        <p className="text-sm text-muted-foreground">
+          Not reviewed yet. The reviewer lists what to do to reach about an 80% chance, finds next cycle's deadline when
+          this one has passed, and checks the fees and waivers. It runs daily; or review it now.
+        </p>
+      ) : (
+        <div className="space-y-4">
+          <div>
+            <p className="text-sm">
+              <span className="font-semibold">{READINESS_LABELS[r.readiness]}</span>{" "}
+              <span className="meta">
+                · {r.chance}/100 today · reviewed {formatDate(r.reviewedAt)}
+              </span>
+            </p>
+            <p className="max-w-prose text-sm">{r.summary}</p>
+          </div>
+          {todos.length > 0 && (
+            <div>
+              <h3 className="label-caps mb-2">to get to ~80%</h3>
+              <ItemList>
+                {todos.map((t) => (
+                  <Item key={t.text} label={t.own ? "yours" : t.priority} title={t.text}>
+                    {t.detail || null}
+                  </Item>
+                ))}
+              </ItemList>
+            </div>
+          )}
+          <div className="grid gap-3 sm:grid-cols-2">
+            <div>
+              <h3 className="label-caps mb-1">next deadline</h3>
+              {r.nextDeadline ? (
+                <p className="text-sm">
+                  {r.nextDeadline.deadline !== null ? formatDate(r.nextDeadline.deadline) : r.nextDeadline.text}
+                  {!r.nextDeadline.verified && <span className="meta text-warn"> ⚠ unverified</span>}
+                  {r.nextDeadline.sourceUrl && (
+                    <>
+                      {" "}
+                      <a href={r.nextDeadline.sourceUrl} target="_blank" rel="noreferrer" className="meta">
+                        source
+                      </a>
+                    </>
+                  )}
+                </p>
+              ) : (
+                <p className="meta">
+                  {o.deadline !== null && o.deadline > Date.now() ? "current deadline still ahead" : "not found"}
+                </p>
+              )}
+            </div>
+            <div>
+              <h3 className="label-caps mb-1">costs</h3>
+              <p className="text-sm">{cost.text || "not found"}</p>
+              {r.costs.waiver && (
+                <p className="meta">
+                  waiver: {r.costs.waiver} (
+                  {r.costs.waiverApplies === "yes"
+                    ? "applies to you"
+                    : r.costs.waiverApplies === "no"
+                      ? "doesn't apply"
+                      : "may apply"}
+                  )
+                </p>
+              )}
+            </div>
+          </div>
+          <p className="meta">
+            Edit requirements, to-dos and costs in the{" "}
+            <Link to="/opportunities" search={{ status: "all", view: "table" }}>
+              tracker
+            </Link>
+            .
+          </p>
+        </div>
+      )}
+    </Section>
+  );
+}
+
+type DoAction = "prepare" | "later" | "review";
+const DONE_NOTICE: Record<DoAction, string> = {
+  prepare: "Preparing your application…",
+  later: "Saved for later.",
+  review: "Reviewing… the results appear below in a minute.",
+};
+
+/**
+ * Runs the action a Telegram link asked for (`?do=later` etc.) once, then
+ * drops it from the URL so a reload doesn't repeat it.
+ */
+function useDoAction(id: Id<"opportunities">, action: DoAction | undefined, ready: boolean) {
+  const navigate = useNavigate();
+  const setStatus = useOwnerMutation(api.opportunities.setStatus);
+  const prepare = useOwnerMutation(api.applications.prepare);
+  const reviewNow = useOwnerMutation(api.reviews.reviewNow);
+  const done = useRef(false);
+  const [notice, setNotice] = useState<{ text: string; error: boolean } | null>(null);
+  useEffect(() => {
+    if (!action || !ready || done.current) return;
+    done.current = true;
+    const run =
+      action === "later"
+        ? setStatus({ id, status: "later" })
+        : action === "prepare"
+          ? prepare({ id })
+          : reviewNow({ id });
+    void Promise.resolve(run)
+      .then(() => setNotice({ text: DONE_NOTICE[action], error: false }))
+      .catch((e) => setNotice({ text: errorMessage(e), error: true }))
+      .finally(() => void navigate({ to: "/opportunities/$id", params: { id }, search: {}, replace: true }));
+  }, [action, ready, id, navigate, setStatus, prepare, reviewNow]);
+  return notice;
+}
+
 /** ⚠ next to a report field no fetched page backed up. */
 function Unverified({ o, field }: { o: Opportunity; field: NonNullable<Opportunity["unverifiedFields"]>[number] }) {
   return o.unverifiedFields?.includes(field) ? (
@@ -166,9 +319,10 @@ function Unverified({ o, field }: { o: Opportunity; field: NonNullable<Opportuni
 
 function OpportunityPage() {
   const { id } = Route.useParams();
-  const { go } = Route.useSearch();
+  const { go, do: doAction } = Route.useSearch();
   const opportunity = useOwnerQuery(api.opportunities.get, { id: id as Id<"opportunities"> });
   const target = opportunity ? applyTarget(opportunity) : null;
+  const notice = useDoAction(id as Id<"opportunities">, doAction, !!opportunity);
 
   useEffect(() => {
     if (go === "apply" && target) window.location.replace(target);
@@ -186,6 +340,7 @@ function OpportunityPage() {
         <Link to="/opportunities" search={{ status: "all" }} className="meta no-underline">
           ← all opportunities
         </Link>
+        {notice && <p className={notice.error ? "meta text-bad" : "meta text-good"}>{notice.text}</p>}
         <h1 className="text-xl font-semibold">{o.title}</h1>
         <p className="meta">
           {o.organization || "—"} · {o.kind}
@@ -273,6 +428,8 @@ function OpportunityPage() {
         </Section>
       )}
 
+      <ReviewSection opportunity={o} />
+
       <ApplicationPanel opportunity={o} />
 
       <Section title="Facts">
@@ -324,6 +481,9 @@ function OpportunityPage() {
 }
 
 export const Route = createFileRoute("/opportunities/$id")({
-  validateSearch: (search: Record<string, unknown>): { go?: "apply" } => (search.go === "apply" ? { go: "apply" } : {}),
+  validateSearch: (search: Record<string, unknown>): { go?: "apply"; do?: DoAction } => ({
+    ...(search.go === "apply" ? { go: "apply" as const } : {}),
+    ...(search.do === "prepare" || search.do === "later" || search.do === "review" ? { do: search.do } : {}),
+  }),
   component: OpportunityPage,
 });
