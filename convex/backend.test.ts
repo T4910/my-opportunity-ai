@@ -206,6 +206,49 @@ describe("applications", () => {
   });
 });
 
+describe("vault documents", () => {
+  it("edits a document's title, kind, track and summary", async () => {
+    const t = convexTest(schema, modules);
+    const sessionToken = await withSession(t);
+    const storageId = await t.run((ctx) => ctx.storage.store(new Blob(["cv"], { type: "application/pdf" })));
+    const id = await t.mutation(api.vault.addDocument, {
+      sessionToken,
+      storageId,
+      kind: "cv",
+      title: "Resume",
+      track: "Research",
+      fileName: "cv.pdf",
+    });
+    await t.mutation(api.vault.updateDocument, {
+      sessionToken,
+      id,
+      title: "  Research CV ",
+      track: "ML",
+      summary: " Two pages. ",
+    });
+    expect((await t.query(api.vault.listDocuments, { sessionToken }))[0]).toMatchObject({
+      kind: "cv",
+      title: "Research CV",
+      track: "ml",
+      summary: "Two pages.",
+    });
+    await t.mutation(api.vault.updateDocument, {
+      sessionToken,
+      id,
+      title: "",
+      kind: "transcript",
+      track: "ml",
+      summary: null,
+    });
+    expect((await t.query(api.vault.listDocuments, { sessionToken }))[0]).toMatchObject({
+      kind: "transcript",
+      title: "Research CV",
+      track: null,
+      summary: null,
+    });
+  });
+});
+
 describe("vault sources and samples", () => {
   it("stores links once, in canonical form, and queues a read", async () => {
     const t = convexTest(schema, modules);

@@ -89,15 +89,18 @@ export const updateDocument = ownerMutation({
   args: {
     id: v.id("documents"),
     title: v.string(),
+    kind: v.optional(documentKind),
     track: v.union(v.string(), v.null()),
     summary: v.union(v.string(), v.null()),
   },
-  handler: async (ctx, { id, title, track, summary }) => {
+  handler: async (ctx, { id, title, kind: newKind, track, summary }) => {
     const doc = await ctx.db.get(id);
     if (!doc) throw new ConvexError({ code: "NOT_FOUND" as const, message: "Document not found" });
+    const kind = newKind ?? doc.kind;
     await ctx.db.patch(id, {
       title: title.trim() || doc.title,
-      track: doc.kind === "cv" && track?.trim() ? track.trim().toLowerCase() : null,
+      kind,
+      track: kind === "cv" && track?.trim() ? track.trim().toLowerCase() : null,
       summary: summary?.trim() ? summary.trim() : null,
     });
   },
