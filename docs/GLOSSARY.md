@@ -35,7 +35,8 @@ sources and the story bank.
 
 **Sensitive field** — a vault value that never goes into a prompt (passport
 number, date of birth, phone, address, referee contacts). Prompts use a
-**placeholder** like `{{passport_number}}`, filled in by code at the last step.
+**placeholder** like `{{passport_number}}`, filled in by code at the last step. Age
+and birth year, derived from the date of birth, are not sensitive and are sent.
 
 **Track** — the career direction a CV variant targets (frontend, backend,
 research…).

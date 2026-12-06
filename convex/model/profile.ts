@@ -2,7 +2,8 @@
  * The compiled profile: the non-sensitive text sent to models.
  *
  * Sensitive fields (phone, date of birth, passport number, address, referee
- * contacts) are deliberately absent. Code that needs them in a final output
+ * contacts) are deliberately absent. Age and birth year, derived from the date
+ * of birth, are included: eligibility rules need them. Code that needs them in a final output
  * uses placeholders; see ./placeholders.ts.
  */
 import type { Doc } from "../_generated/dataModel";
@@ -48,6 +49,51 @@ type DocSummary = Pick<Doc<"documents">, "kind" | "title" | "track" | "summary">
 type StorySummary = Pick<Doc<"stories">, "title" | "result" | "tags">;
 type SourceSummary = Pick<Doc<"linkedSources">, "kind" | "url" | "summary">;
 
+const MONTHS = ["jan", "feb", "mar", "apr", "may", "jun", "jul", "aug", "sep", "oct", "nov", "dec"];
+
+/**
+ * Reads a date of birth however it was typed: "14/03/2001" (day first, as in
+ * Nigeria, unless that can't be), "2001-03-14", "14 March 2001",
+ * "March 14, 2001" or a bare "2001". Month and day are null when unknown.
+ */
+export function parseBirthDate(text: string): { year: number; month: number | null; day: number | null } | null {
+  const t = text.trim().toLowerCase();
+  const iso = t.match(/^(\d{4})[-/.](\d{1,2})[-/.](\d{1,2})/);
+  if (iso) return { year: Number(iso[1]), month: Number(iso[2]), day: Number(iso[3]) };
+  const numeric = t.match(/^(\d{1,2})[-/.](\d{1,2})[-/.](\d{4})$/);
+  if (numeric) {
+    const [a, b] = [Number(numeric[1]), Number(numeric[2])];
+    const [day, month] = a > 12 || b <= 12 ? [a, b] : [b, a];
+    return { year: Number(numeric[3]), month, day };
+  }
+  const year = t.match(/\b(19\d{2}|20\d{2})\b/);
+  if (!year) return null;
+  const monthIndex = MONTHS.findIndex((m) => t.includes(m));
+  const day = t.replace(year[0], "").match(/\b(\d{1,2})(?:st|nd|rd|th)?\b/);
+  return {
+    year: Number(year[1]),
+    month: monthIndex >= 0 ? monthIndex + 1 : null,
+    day: monthIndex >= 0 && day ? Number(day[1]) : null,
+  };
+}
+
+/**
+ * "25 (born 2001)", or "24 or 25 (born 2001)" when only the year is known.
+ * The full date of birth stays sensitive; age and birth year are what
+ * eligibility rules ("under 30 on 1 January") need.
+ */
+export function ageLine(dateOfBirth: string, now: number): string | null {
+  const born = parseBirthDate(dateOfBirth);
+  if (!born) return null;
+  const today = new Date(now);
+  const years = today.getUTCFullYear() - born.year;
+  if (years < 0 || years > 120) return null;
+  if (born.month === null) return `${years - 1} or ${years} (born ${born.year})`;
+  const month = today.getUTCMonth() + 1;
+  const hadBirthday = month > born.month || (month === born.month && today.getUTCDate() >= (born.day ?? 1));
+  return `${hadBirthday ? years : years - 1} (born ${born.year})`;
+}
+
 const line = (label: string, value: string | number | null | undefined) =>
   value === null || value === undefined || value === "" ? null : `${label}: ${value}`;
 
@@ -56,11 +102,15 @@ export function compileProfile(input: {
   documents: ReadonlyArray<DocSummary>;
   stories?: ReadonlyArray<StorySummary>;
   sources?: ReadonlyArray<SourceSummary>;
+  /** For the age line; defaults to now. */
+  now?: number;
 }): string {
   const { profile: p, documents } = input;
+  const age = ageLine(p.dateOfBirth, input.now ?? Date.now());
   const parts: Array<string | null> = [
     "# Applicant profile",
     line("Name", p.fullName),
+    line("Age", age),
     line("Headline", p.headline),
     line("Summary", p.summary),
     line("Nationality", p.nationality),
