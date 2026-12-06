@@ -6,7 +6,7 @@ import { applyTarget } from "#/lib/apply";
 import { errorMessage, useOwnerMutation, useOwnerQuery } from "#/lib/convex";
 import { Button } from "#/components/ui/button";
 import { ApplicationPanel } from "#/components/ApplicationPanel";
-import { Deadline, Empty, Item, ItemList, Loading, Score, Section, StatusTag } from "#/components/ui-bits";
+import { Deadline, Empty, formatDate, Item, ItemList, Loading, Score, Section, StatusTag } from "#/components/ui-bits";
 
 type Opportunity = Doc<"opportunities">;
 const STATUSES: ReadonlyArray<Opportunity["status"]> = [
@@ -19,6 +19,50 @@ const STATUSES: ReadonlyArray<Opportunity["status"]> = [
 ];
 
 const OUTCOMES: ReadonlyArray<NonNullable<Opportunity["outcome"]>> = ["accepted", "rejected", "expired"];
+
+type Origin = {
+  source: Opportunity["intake"]["source"];
+  text: string;
+  receivedAt: number | null;
+  imageUrl: string | null;
+};
+
+const ORIGIN_LABELS: Record<Origin["source"], string> = {
+  telegram: "sent on Telegram",
+  web: "pasted on the web",
+  chat: "sent in chat",
+  discovery: "found by discovery",
+};
+
+/** The message or screenshot that started the research, so it can be checked against what was found. */
+function Origins({ origins }: { origins: ReadonlyArray<Origin> }) {
+  if (!origins.some((x) => x.text || x.imageUrl)) return null;
+  return (
+    <Section title="What started this">
+      <ItemList>
+        {origins.map((x, i) => (
+          <Item
+            key={i}
+            label={ORIGIN_LABELS[x.source]}
+            title={x.receivedAt ? formatDate(x.receivedAt) : i === 0 ? "original" : "later"}
+          >
+            {x.imageUrl && (
+              <a href={x.imageUrl} target="_blank" rel="noreferrer" className="mb-2 block w-fit">
+                <img
+                  src={x.imageUrl}
+                  alt="Screenshot you sent"
+                  loading="lazy"
+                  className="max-h-80 max-w-full rounded-sm border object-contain"
+                />
+              </a>
+            )}
+            {x.text && <p className="whitespace-pre-wrap break-words text-sm">{x.text}</p>}
+          </Item>
+        ))}
+      </ItemList>
+    </Section>
+  );
+}
 
 function StatusControl({ opportunity }: { opportunity: Opportunity }) {
   const setStatus = useOwnerMutation(api.opportunities.setStatus);
@@ -230,13 +274,9 @@ function OpportunityPage() {
             </li>
           ))}
         </ul>
-        {o.intake.text && (
-          <details className="mt-3">
-            <summary className="meta cursor-pointer">what you sent</summary>
-            <p className="mt-2 whitespace-pre-wrap text-sm">{o.intake.text}</p>
-          </details>
-        )}
       </Section>
+
+      <Origins origins={o.origins} />
     </div>
   );
 }

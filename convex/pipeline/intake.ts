@@ -219,7 +219,12 @@ const processCandidate = Effect.fn("processCandidate")(function* (candidate: Can
     sources: pages.map((p) => p.url),
     unverifiedFields: unverifiedFields({ ...report, applyEmail, applyUrl }, pages),
     dedupeKey: dedupeKey({ title, organization, cycleYear: report.cycleYear }),
-    intake: { source: input.source, text: truncate(input.text, 8_000), imageStorageId: input.imageStorageId },
+    intake: {
+      source: input.source,
+      text: truncate(input.text, 8_000),
+      imageStorageId: input.imageStorageId,
+      receivedAt: now,
+    },
     statusChangedAt: now,
   };
   const id = yield* repo.save(draft);
@@ -253,7 +258,12 @@ const saveUnresearched = Effect.fn("saveUnresearched")(function* (candidate: Can
     sources: [],
     unverifiedFields: ["summary", "applyMethod"],
     dedupeKey: dedupeKey({ title: candidate.title, organization: candidate.organization, cycleYear: null }),
-    intake: { source: input.source, text: truncate(input.text, 8_000), imageStorageId: input.imageStorageId },
+    intake: {
+      source: input.source,
+      text: truncate(input.text, 8_000),
+      imageStorageId: input.imageStorageId,
+      receivedAt: now,
+    },
     statusChangedAt: now,
   };
   const id = yield* repo.save(draft);

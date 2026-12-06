@@ -6,7 +6,7 @@ import {
   applyMethod,
   assessment,
   fact,
-  intakeSource,
+  intake,
   opportunityKind,
   opportunityStatus,
   outcome,
@@ -35,11 +35,7 @@ export const opportunityDraft = v.object({
   /** Report fields (summary, funding…) no fetched page backs up. */
   unverifiedFields: v.array(reportField),
   dedupeKey: v.string(),
-  intake: v.object({
-    source: intakeSource,
-    text: v.string(),
-    imageStorageId: v.union(v.id("_storage"), v.null()),
-  }),
+  intake,
   statusChangedAt: v.number(),
 });
 export type OpportunityDraft = Infer<typeof opportunityDraft>;
@@ -65,6 +61,18 @@ async function findExisting(
 
 const ACTIVE_STATUSES = new Set<Doc<"opportunities">["status"]>(["captured", "researched", "assessed"]);
 
+type Intake = Doc<"opportunities">["intake"];
+const MAX_EARLIER_INTAKES = 10;
+const sameIntake = (a: Intake, b: Intake) =>
+  a.source === b.source && a.text === b.text && a.imageStorageId === b.imageStorageId;
+
+/** The new message becomes the intake; the previous one moves to the history (a repeat is not recorded twice). */
+function withIntake(existing: Doc<"opportunities">, incoming: Intake) {
+  const earlierIntakes = existing.earlierIntakes ?? [];
+  if (sameIntake(existing.intake, incoming)) return { intake: existing.intake, earlierIntakes };
+  return { intake: incoming, earlierIntakes: [...earlierIntakes, existing.intake].slice(-MAX_EARLIER_INTAKES) };
+}
+
 /**
  * Inserts or updates by official URL / dedupe key. The lookup and the write
  * happen in this one mutation, which Convex runs serializably, so two workers
@@ -80,7 +88,10 @@ export const saveFromPipeline = internalMutation({
       const existingId = existing._id;
       if (!draft.assessment && existing.assessment) {
         // A failed re-research must not wipe an earlier researched record.
-        await ctx.db.patch(existingId, { sources: [...new Set([...existing.sources, ...draft.sources])] });
+        await ctx.db.patch(existingId, {
+          sources: [...new Set([...existing.sources, ...draft.sources])],
+          ...withIntake(existing, draft.intake),
+        });
         return existingId;
       }
       // Re-research refreshes facts but never moves an opportunity the user
@@ -93,6 +104,7 @@ export const saveFromPipeline = internalMutation({
         status: keepStatus ? existing.status : status,
         statusChangedAt: keepStatus ? existing.statusChangedAt : draft.statusChangedAt,
         sources: [...new Set([...existing.sources, ...draft.sources])],
+        ...withIntake(existing, draft.intake),
       });
       return existingId;
     }
@@ -177,7 +189,20 @@ export const list = ownerQuery({
 
 export const get = ownerQuery({
   args: { id: v.id("opportunities") },
-  handler: async (ctx, { id }) => ctx.db.get(id),
+  handler: async (ctx, { id }) => {
+    const o = await ctx.db.get(id);
+    if (!o) return null;
+    // What started research on it, oldest first, with a link to each screenshot.
+    const origins = await Promise.all(
+      [...(o.earlierIntakes ?? []), o.intake].map(async ({ source, text, receivedAt, imageStorageId }) => ({
+        source,
+        text,
+        receivedAt: receivedAt ?? null,
+        imageUrl: imageStorageId ? await ctx.storage.getUrl(imageStorageId) : null,
+      })),
+    );
+    return { ...o, origins };
+  },
 });
 
 export const setStatus = ownerMutation({
