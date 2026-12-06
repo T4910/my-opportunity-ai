@@ -206,3 +206,21 @@ export function skipResearchFor(o: LookupRow, now: number): boolean {
   if (isSettled(o)) return true;
   return o.assessment !== null && now - o.assessment.assessedAt < RECHECK_AFTER_MS;
 }
+
+// ---- the opportunities list ---------------------------------------------------------
+
+/** Best chances first; ineligible last. Unscored sit between unlikely and ineligible. */
+const VERDICT_RANK: Record<string, number> = { strong: 0, possible: 1, unlikely: 2, ineligible: 4 };
+const UNSCORED_RANK = 3;
+
+export type ListRow = { verdict: string | null; score: number | null; deadline: number | null };
+
+/** Strong, possible, unlikely, not scored, ineligible; within each, the higher score, then the sooner deadline. */
+export function compareForList(a: ListRow, b: ListRow): number {
+  const rank = (r: ListRow) => (r.verdict === null ? UNSCORED_RANK : (VERDICT_RANK[r.verdict] ?? UNSCORED_RANK));
+  return (
+    rank(a) - rank(b) ||
+    (b.score ?? -1) - (a.score ?? -1) ||
+    (a.deadline ?? Number.MAX_SAFE_INTEGER) - (b.deadline ?? Number.MAX_SAFE_INTEGER)
+  );
+}
