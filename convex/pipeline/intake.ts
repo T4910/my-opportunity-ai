@@ -106,6 +106,8 @@ export type IntakeInput = {
   forceResearch?: boolean;
   /** "Research again" on this opportunity: a single candidate updates it. */
   targetId?: Id<"opportunities">;
+  /** Already read from the post (the next batch of a long one): research these without extracting again. */
+  candidates?: ReadonlyArray<Candidate>;
 };
 
 export type ResearchFailure = {
@@ -128,8 +130,8 @@ export function attemptsOf(error: unknown): Array<{ key: string; outcome: string
 export type IntakeResult = {
   cards: Array<OpportunityCard>;
   failures: Array<string>;
-  /** Candidates left out because the post listed more than MAX_CANDIDATES. */
-  skipped: Array<string>;
+  /** Candidates left out because the post listed more than MAX_CANDIDATES; queued as the next batch. */
+  skipped: Array<Candidate>;
   /** Candidates already saved and decided on (or checked recently): not researched again. */
   seen: Array<SeenCard>;
   /** Research that failed for opportunities already scored: their saved details stand, nothing is retried. */
@@ -370,6 +372,7 @@ export const INTAKE_LINK_FETCHES = 2;
 const INTAKE_PAGE_CHARS = 6_000;
 
 export const runIntake = Effect.fn("runIntake")(function* (input: IntakeInput) {
+  if (input.candidates?.length) return yield* researchCandidates(input.candidates, input);
   const llm = yield* Llm;
   const web = yield* Web;
   const urls = extractUrls(input.text);
@@ -432,7 +435,7 @@ export const researchCandidates = Effect.fn("researchCandidates")(function* (
       .pipe(Effect.catch((e) => Effect.logError(`could not attach the post to seen opportunities: ${e.message}`)));
   }
   const candidates = fresh.slice(0, MAX_CANDIDATES);
-  const skipped = fresh.slice(MAX_CANDIDATES).map((c) => c.title);
+  const skipped = fresh.slice(MAX_CANDIDATES);
   // "Research again" on one opportunity updates it, if the post still reads as that one opportunity.
   const targetId = input.targetId && candidates.length === 1 ? input.targetId : undefined;
   const failures: Array<string> = [];

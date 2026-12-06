@@ -423,6 +423,11 @@ export default defineSchema({
       telegramFileId: v.union(v.string(), v.null()),
       /** Research even candidates already saved ("Research again"); otherwise the bot says it has seen them. */
       forceResearch: v.optional(v.boolean()),
+      /**
+       * The rest of a post that listed more than MAX_CANDIDATES: researched
+       * as they are, without reading the post again.
+       */
+      candidates: v.optional(v.array(candidate)),
       /** With forceResearch: the opportunity being researched again, which the result updates. */
       targetId: v.optional(v.id("opportunities")),
     }),

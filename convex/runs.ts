@@ -1,10 +1,11 @@
-import { v } from "convex/values";
+import { v, type Infer } from "convex/values";
 import { internalMutation, internalQuery, type MutationCtx } from "./_generated/server";
 import { internal } from "./_generated/api";
 import type { Doc, Id } from "./_generated/dataModel";
 import { ownerMutation, ownerQuery } from "./lib/owner";
 import { logError, recordFailure, resolveFailure } from "./failures";
 import { truncate } from "./model/text";
+import { candidate } from "./schema";
 
 const MAX_INTAKE_CHARS = 20_000;
 
@@ -18,6 +19,9 @@ export async function enqueueIntake(
     imageStorageId: Id<"_storage"> | null;
     forceResearch?: boolean;
     targetId?: Id<"opportunities">;
+    candidates?: Array<Infer<typeof candidate>>;
+    /** Start later, e.g. the next batch of a long post. */
+    delayMs?: number;
   },
 ): Promise<Id<"runs">> {
   const runId = await ctx.db.insert("runs", {
@@ -30,6 +34,7 @@ export async function enqueueIntake(
       telegramFileId: input.telegramFileId,
       ...(input.forceResearch ? { forceResearch: true } : {}),
       ...(input.targetId ? { targetId: input.targetId } : {}),
+      ...(input.candidates?.length ? { candidates: input.candidates } : {}),
     },
     telegramChatId: input.telegramChatId,
     opportunityIds: [],
@@ -37,9 +42,30 @@ export async function enqueueIntake(
     startedAt: null,
     finishedAt: null,
   });
-  await ctx.scheduler.runAfter(0, internal.intakeWorker.processRun, { runId });
+  await ctx.scheduler.runAfter(input.delayMs ?? 0, internal.intakeWorker.processRun, { runId });
   return runId;
 }
+
+/** Waits between batches of one long post, so they don't all hit the models at once. */
+export const NEXT_BATCH_DELAY_MS = 2 * 60 * 1000;
+
+/** Queues the candidates a long post had beyond MAX_CANDIDATES as the next run. */
+export const enqueueNextBatch = internalMutation({
+  args: { runId: v.id("runs"), imageStorageId: v.union(v.id("_storage"), v.null()), candidates: v.array(candidate) },
+  handler: async (ctx, { runId, imageStorageId, candidates }) => {
+    const run = await ctx.db.get(runId);
+    if (!run) return null;
+    return enqueueIntake(ctx, {
+      source: run.source,
+      text: run.input.text,
+      telegramChatId: run.telegramChatId,
+      telegramFileId: null,
+      imageStorageId,
+      candidates,
+      delayMs: NEXT_BATCH_DELAY_MS,
+    });
+  },
+});
 
 /** Claims a queued run. Returns null if it already started (scheduler retry). */
 export const markRunning = internalMutation({
