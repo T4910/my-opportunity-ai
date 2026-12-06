@@ -321,9 +321,11 @@ describe("processIntakeRun", () => {
     );
     expect(notifier.sent[0]!.message).toEqual(STARTED_MESSAGE);
     expect(notifier.sent[1]!.message.text).toContain("MSc Artificial Intelligence");
-    expect(
-      notifier.sent[1]!.message.buttons.flat().some((b) => b.url === "https://app.example/opportunities/opp1"),
-    ).toBe(true);
+    // The web link and the actions sit below the card, after a blank line.
+    expect(notifier.sent[1]!.message.text).toContain(
+      '\n\n<a href="https://app.example/opportunities/opp1">[Open]</a> · <a href="https://app.example/opportunities/opp1?do=prepare">[Prepare]</a> · <a href="https://app.example/opportunities/opp1?do=later">[Save for later]</a>',
+    );
+    expect(notifier.sent[1]!.message.buttons.flat().map((b) => b.callback_data)).toContain("later:opp1");
     expect(finished).toEqual([{ status: "done", opportunityIds: ["opp1"], error: null }]);
   });
 

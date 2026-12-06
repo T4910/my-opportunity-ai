@@ -13,6 +13,7 @@ import {
   parseUpdate,
 } from "./telegram";
 import type { AssessmentOutput, ResearchReport } from "./schemas";
+import { ageLine } from "./profile";
 
 describe("text", () => {
   it("canonicalises URLs for dedupe", () => {
@@ -431,5 +432,26 @@ describe("telegram", () => {
   it("counts days in Lagos time", () => {
     const now = Date.UTC(2026, 11, 5, 22, 30); // 23:30 in Lagos
     expect(daysUntil(Date.UTC(2026, 11, 5, 23, 30), now)).toBe(1); // 00:30 next day in Lagos
+  });
+});
+
+describe("age from date of birth", () => {
+  const now = Date.UTC(2026, 11, 6);
+  it.each([
+    ["14/03/2001", "25 (born 2001)"],
+    ["03/14/2001", "25 (born 2001)"],
+    ["2001-12-25", "24 (born 2001)"],
+    ["06/12/2001", "25 (born 2001)"],
+    ["7/12/2001", "24 (born 2001)"],
+    ["25 December 2001", "24 (born 2001)"],
+    ["March 14th, 2001", "25 (born 2001)"],
+    ["2001", "24 or 25 (born 2001)"],
+  ])("%s → %s", (dob, expected) => {
+    expect(ageLine(dob, now)).toBe(expected);
+  });
+
+  it("says nothing for an empty or unreadable date", () => {
+    expect(ageLine("", now)).toBeNull();
+    expect(ageLine("sometime in spring", now)).toBeNull();
   });
 });

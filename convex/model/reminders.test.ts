@@ -89,7 +89,13 @@ describe("formatting", () => {
   it("offers to prepare an unprepared application", () => {
     const message = formatReminder({ opportunity: opp("a"), offset: 1, days: 1 }, "https://s.example", NOW);
     expect(message.text).toContain("Due tomorrow");
-    expect(message.buttons[0]?.[0]).toEqual({ text: "✍️ Prepare application", callback_data: "draft:a" });
+    expect(message.buttons[0]).toEqual([
+      { text: "✍️ Prepare", callback_data: "draft:a" },
+      { text: "🗓 Save for later", callback_data: "later:a" },
+    ]);
+    expect(message.text).toContain(
+      '\n\n<a href="https://s.example/opportunities/a">[Open]</a> · <a href="https://s.example/opportunities/a?do=prepare">[Prepare]</a> · <a href="https://s.example/opportunities/a?do=later">[Save for later]</a>',
+    );
   });
 
   it("digests what is due within four weeks", () => {
@@ -100,7 +106,9 @@ describe("formatting", () => {
         opp("x", { status: "applied" }),
       ],
       NOW,
+      "https://s.example",
     );
+    expect(digest?.text).toContain('<a href="https://s.example/opportunities/soon">[Open]</a>');
     expect(digest?.text).toContain("Opp soon");
     expect(digest?.text).not.toContain("Opp later");
     expect(digest?.text).toContain("2 assessed · 1 applied");

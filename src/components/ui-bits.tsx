@@ -1,5 +1,6 @@
 /** Small presentational pieces shared by the pages. */
 import type { ReactNode } from "react";
+import { STATUS_LABELS } from "../../convex/model/review";
 import { cn } from "#/lib/utils";
 
 const DAY = 86_400_000;
@@ -54,7 +55,9 @@ export function Score({ score, verdict }: { score: number | null; verdict: strin
 
 export function StatusTag({ status }: { status: string }) {
   return (
-    <span className="rounded-sm border px-1.5 py-0.5 whitespace-nowrap font-mono text-[0.7rem] uppercase tracking-wider">{status}</span>
+    <span className="rounded-sm border px-1.5 py-0.5 whitespace-nowrap font-mono text-[0.7rem] uppercase tracking-wider">
+      {STATUS_LABELS[status as keyof typeof STATUS_LABELS] ?? status}
+    </span>
   );
 }
 

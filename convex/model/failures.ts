@@ -2,13 +2,13 @@
  * When failed work is tried again. Pure.
  *
  * Failed work (research, an intake run, a preparation, reading a linked
- * source) is retried on a widening schedule. When every provider it tried is
+ * source, a review) is retried on a widening schedule. When every provider it tried is
  * cooling down (a rate limit or a used-up daily quota), the next try waits
  * until the first of them is available again, since trying earlier would fail
  * the same way.
  */
 
-export type FailureTask = "research" | "intake" | "prepare" | "readSource";
+export type FailureTask = "research" | "intake" | "prepare" | "readSource" | "review";
 export type FailureStatus = "waiting" | "retrying" | "resolved" | "gaveUp" | "dismissed";
 export type Attempt = { key: string; outcome: string };
 
@@ -53,4 +53,5 @@ export const TASK_LABELS: Record<FailureTask, string> = {
   intake: "Reading a message",
   prepare: "Preparing an application",
   readSource: "Reading a linked page",
+  review: "Reviewing",
 };

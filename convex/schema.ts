@@ -23,6 +23,8 @@ export const opportunityStatus = v.union(
   v.literal("interviewing"),
   v.literal("outcome"),
   v.literal("skipped"),
+  /** Saved for later: the owner means to apply in a later cycle (often next year). */
+  v.literal("later"),
 );
 
 export const outcome = v.union(v.literal("accepted"), v.literal("rejected"), v.literal("expired"));
@@ -71,6 +73,61 @@ export const applyField = v.object({
   googleEntryId: v.union(v.string(), v.null()),
 });
 
+export const readiness = v.union(v.literal("ready"), v.literal("close"), v.literal("needsWork"), v.literal("longShot"));
+
+/** What the reviewer found (pipeline/review.ts). Only the reviewer writes it; the owner's edits live in `tracker`. */
+export const review = v.object({
+  readiness,
+  /** The realistic chance today, 0-100. */
+  chance: v.number(),
+  summary: v.string(),
+  todos: v.array(
+    v.object({
+      text: v.string(),
+      detail: v.string(),
+      priority: v.union(v.literal("high"), v.literal("medium"), v.literal("low")),
+    }),
+  ),
+  /** The next cycle's deadline, when the current one has passed or is unknown. */
+  nextDeadline: v.union(
+    v.object({
+      deadline: v.union(v.number(), v.null()),
+      text: v.string(),
+      sourceUrl: v.union(v.string(), v.null()),
+      verified: v.boolean(),
+    }),
+    v.null(),
+  ),
+  costs: v.object({
+    summary: v.string(),
+    applicationFee: v.string(),
+    otherFees: v.string(),
+    waiver: v.string(),
+    waiverApplies: v.union(v.literal("yes"), v.literal("no"), v.literal("unknown")),
+    sourceUrl: v.union(v.string(), v.null()),
+    verified: v.boolean(),
+  }),
+  sources: v.array(v.string()),
+  reviewedAt: v.number(),
+});
+
+/**
+ * The owner's edits in the tracker table, kept apart from what the models
+ * wrote so a re-review or re-research never overwrites them (model/review.ts
+ * merges the two). Texts are matched case- and space-insensitively.
+ */
+export const tracker = v.object({
+  requirementsAdded: v.array(v.object({ text: v.string(), note: v.string() })),
+  requirementsRemoved: v.array(v.string()),
+  /** Requirements the owner says they meet, whatever the assessment said. */
+  requirementsMet: v.array(v.string()),
+  todosAdded: v.array(v.object({ text: v.string(), detail: v.string() })),
+  /** Reviewer to-dos the owner removed (done or not relevant); the reviewer is told not to suggest them again. */
+  todosRemoved: v.array(v.string()),
+  /** The owner's own cost note; shown instead of the reviewer's summary while set. */
+  costNote: v.union(v.string(), v.null()),
+});
+
 export const intakeSource = v.union(v.literal("telegram"), v.literal("web"), v.literal("discovery"), v.literal("chat"));
 
 /** The message (text and/or screenshot) that started research on an opportunity. */
@@ -99,6 +156,7 @@ export const failureTask = v.union(
   v.literal("intake"),
   v.literal("prepare"),
   v.literal("readSource"),
+  v.literal("review"),
 );
 export const failureStatus = v.union(
   v.literal("waiting"),
@@ -338,6 +396,10 @@ export default defineSchema({
     appliedAt: v.union(v.number(), v.null()),
     statusChangedAt: v.number(),
     followUpSentAt: v.union(v.number(), v.null()),
+    review: v.optional(review),
+    tracker: v.optional(tracker),
+    /** When a review was last started; a review is running while this is newer than `review.reviewedAt`. */
+    reviewStartedAt: v.optional(v.number()),
   })
     .index("by_dedupeKey", ["dedupeKey"])
     .index("by_officialUrl", ["officialUrl"])

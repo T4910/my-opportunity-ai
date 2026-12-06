@@ -334,3 +334,11 @@ html[data-theme="dark"] {
   line-height: 1.55;
   color: var(--muted-foreground);
 }
+
+/* ---------- tracker table ---------- */
+/* Compact fields inside table cells; the app-wide field style is sized for forms. */
+.tracker select {
+  height: 2rem;
+  padding-inline: 0.5rem;
+  font-size: 0.75rem;
+}

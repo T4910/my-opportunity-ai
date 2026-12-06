@@ -17,6 +17,10 @@ crons.interval("close stale replies", { minutes: 5 }, internal.chat.closeStaleRe
 // Retries failed research, intake, preparation and linked pages when they are due (failures.ts).
 crons.interval("retry failures", { minutes: 10 }, internal.failures.retryDue, {});
 
+// 06:00 UTC: reviews up to three opportunities saved for later or being prepared
+// (what to do to get ready, next cycle's deadline, costs); see reviews.ts.
+crons.daily("review saved opportunities", { hourUTC: 6, minuteUTC: 0 }, internal.reviews.sweep, {});
+
 crons.daily("prune error log", { hourUTC: 3, minuteUTC: 30 }, internal.failures.prune, {});
 crons.daily("prune sessions", { hourUTC: 3, minuteUTC: 15 }, internal.auth.pruneExpired, {});
 crons.daily("prune telegram updates", { hourUTC: 3, minuteUTC: 20 }, internal.telegram.pruneUpdates, { keep: 500 });

@@ -5,6 +5,7 @@
  * through `escapeHtml`.
  */
 import { escapeHtml, extractUrls, truncate } from "./text";
+import { READINESS_LABELS, type Review } from "./review";
 
 export type InlineButton = { text: string; callback_data?: string; url?: string };
 export type OutgoingMessage = { text: string; buttons: Array<Array<InlineButton>> };
@@ -33,7 +34,9 @@ export type Command =
   | { name: "start" | "help" | "due" | "list" | "providers" | "compact" | "memory" | "new" | "retry" | "errors" }
   /** `/chat <text>` forces the general chat, e.g. for a long message that looks like a post. */
   | { name: "chat"; text: string }
-  | { name: "skip" | "applied"; id: string };
+  | { name: "skip" | "applied"; id: string }
+  /** With an id, acts on that opportunity; without, lists the saved-for-later ones. */
+  | { name: "later" | "review"; id: string | null };
 
 export type Inbound =
   | { type: "command"; chatId: number; command: Command }
@@ -43,7 +46,7 @@ export type Inbound =
   | { type: "ignored"; chatId: number | null; reason: string };
 
 export type CallbackAction =
-  | { kind: "skip" | "applied" | "draft"; opportunityId: string }
+  | { kind: "skip" | "applied" | "draft" | "later" | "review"; opportunityId: string }
   | { kind: "memory"; suggestionId: string; accept: boolean }
   /** Retry one failure, or every waiting one (`failureId` null). */
   | { kind: "retry"; failureId: string | null };
@@ -68,6 +71,7 @@ export function parseCommand(text: string): Command | null {
   const name = match[1]!.toLowerCase();
   const arg = match[2]?.trim() ?? "";
   if ((name === "skip" || name === "applied") && arg) return { name, id: arg };
+  if (name === "later" || name === "review") return { name, id: arg || null };
   if (name === "chat") return { name, text: arg };
   if (COMMANDS.has(name)) return { name } as Command;
   return null;
@@ -76,7 +80,8 @@ export function parseCommand(text: string): Command | null {
 export function parseCallback(data: string): CallbackAction | null {
   const [kind, id, extra] = data.split(":");
   if (!id) return null;
-  if (kind === "skip" || kind === "applied" || kind === "draft") return { kind, opportunityId: id };
+  if (kind === "skip" || kind === "applied" || kind === "draft" || kind === "later") return { kind, opportunityId: id };
+  if (kind === "rv") return { kind: "review", opportunityId: id };
   if (kind === "rt") return { kind: "retry", failureId: id === "all" ? null : id };
   if (kind === "mem" && (extra === "y" || extra === "n"))
     return { kind: "memory", suggestionId: id, accept: extra === "y" };
@@ -166,12 +171,52 @@ export function deadlineLabel(
   return `due ${formatDate(card.deadline)} (${when})${card.deadlineVerified ? "" : " ⚠️ unverified"}`;
 }
 
-/** `siteUrl` may be empty when SITE_URL is unset; the link button is then left out. */
-export function opportunityButtons(id: string, siteUrl: string): Array<Array<InlineButton>> {
-  const first: Array<InlineButton> = [{ text: "✍️ Prepare application", callback_data: `draft:${id}` }];
-  if (siteUrl) first.push({ text: "📋 Apply page", url: `${siteUrl}/opportunities/${id}` });
+// ---- links ----------------------------------------------------------------
+
+/**
+ * Web-app actions linked under a message. `prepare`, `later` and `review` open
+ * the opportunity's page with `?do=…`, which runs the action once signed in.
+ */
+export type LinkAction = "open" | "prepare" | "later" | "review" | "apply";
+
+const LINK_LABELS: Record<LinkAction, string> = {
+  open: "Open",
+  prepare: "Prepare",
+  later: "Save for later",
+  review: "Review",
+  apply: "Apply",
+};
+
+export function opportunityUrl(siteUrl: string, id: string, action: LinkAction = "open"): string {
+  const base = `${siteUrl}/opportunities/${encodeURIComponent(id)}`;
+  if (action === "open") return base;
+  if (action === "apply") return `${base}?go=apply`;
+  return `${base}?do=${action}`;
+}
+
+const escapeAttr = (value: string) => escapeHtml(value).replace(/"/g, "&quot;");
+
+/** One inline link, e.g. `[Open]`. Empty when SITE_URL is unset. */
+export function actionLink(siteUrl: string, id: string, action: LinkAction = "open"): string {
+  return siteUrl ? `<a href="${escapeAttr(opportunityUrl(siteUrl, id, action))}">[${LINK_LABELS[action]}]</a>` : "";
+}
+
+/**
+ * The links block that ends a message about one opportunity: a blank line,
+ * then `[Open] · [Prepare] · [Save for later]`. Empty when SITE_URL is unset.
+ */
+export function actionLinks(siteUrl: string, id: string, actions: ReadonlyArray<LinkAction>): string {
+  if (!siteUrl || actions.length === 0) return "";
+  return `\n\n${actions.map((a) => actionLink(siteUrl, id, a)).join(" · ")}`;
+}
+
+/** Buttons that act in the chat itself; the web links are in the message text. */
+export function opportunityButtons(id: string): Array<Array<InlineButton>> {
   return [
-    first,
+    [
+      { text: "✍️ Prepare", callback_data: `draft:${id}` },
+      { text: "🗓 Save for later", callback_data: `later:${id}` },
+    ],
     [
       { text: "⏭ Skip", callback_data: `skip:${id}` },
       { text: "✅ Mark applied", callback_data: `applied:${id}` },
@@ -193,12 +238,13 @@ export function formatRunResult(
   const eligible = ranked.filter((c) => c.verdict !== "ineligible");
   const ineligible = ranked.filter((c) => c.verdict === "ineligible");
   const messages: Array<OutgoingMessage> = eligible.map((card) => ({
-    text: formatCard(card, now),
-    buttons: opportunityButtons(card.id, siteUrl),
+    text: formatCard(card, now) + actionLinks(siteUrl, card.id, ["open", "prepare", "later"]),
+    buttons: opportunityButtons(card.id),
   }));
   if (ineligible.length) {
     const lines = ineligible.map(
-      (c) => `🔴 <b>${escapeHtml(c.title)}</b> — ${escapeHtml(truncate(c.reasons[0] ?? "not eligible", 140))}`,
+      (c) =>
+        `🔴 <b>${escapeHtml(c.title)}</b> — ${escapeHtml(truncate(c.reasons[0] ?? "not eligible", 140))}${siteUrl ? ` ${actionLink(siteUrl, c.id)}` : ""}`,
     );
     messages.push({ text: `<b>Not eligible (${ineligible.length})</b>\n${lines.join("\n")}`, buttons: [] });
   }
@@ -296,18 +342,46 @@ export function formatPrepared(
       : "";
   const checks = summary.flags.slice(0, 6).map((f) => `• ${escapeHtml(truncate(f, 160))}`);
   const more = summary.flags.length > 6 ? [`…and ${summary.flags.length - 6} more`] : [];
-  const text = [
-    `✅ <b>${escapeHtml(summary.title)}</b>: ${ROUTE_LINE[summary.route]}${where}.`,
-    ...(checks.length ? ["Check before sending:", ...checks, ...more] : []),
-  ].join("\n");
-  const buttons: Array<Array<InlineButton>> = [];
-  if (siteUrl) {
-    const row: Array<InlineButton> = [{ text: "📋 Review", url: `${siteUrl}/opportunities/${id}` }];
-    if (summary.route !== "email") row.push({ text: "🚀 Apply", url: `${siteUrl}/opportunities/${id}?go=apply` });
-    if (summary.gmailDraftId) row.push({ text: "📧 Gmail drafts", url: "https://mail.google.com/mail/#drafts" });
-    buttons.push(row);
-  }
+  const text =
+    [
+      `✅ <b>${escapeHtml(summary.title)}</b>: ${ROUTE_LINE[summary.route]}${where}.`,
+      ...(checks.length ? ["Check before sending:", ...checks, ...more] : []),
+    ].join("\n") + actionLinks(siteUrl, id, summary.route === "email" ? ["open"] : ["open", "apply"]);
+  const buttons: Array<Array<InlineButton>> = summary.gmailDraftId
+    ? [[{ text: "📧 Gmail drafts", url: "https://mail.google.com/mail/#drafts" }]]
+    : [];
   return { text, buttons };
+}
+
+/** The reviewer's findings for one opportunity (see model/review.ts). */
+export function formatReview(
+  o: { id: string; title: string; organization: string },
+  review: Review,
+  siteUrl: string,
+  heading = "🧭 Review",
+): OutgoingMessage {
+  const todos = review.todos
+    .slice(0, 6)
+    .map((t) => `• <b>${escapeHtml(t.text)}</b> — ${escapeHtml(truncate(t.detail, 160))}`);
+  const next = review.nextDeadline;
+  const nextLine = next
+    ? `Next deadline: ${next.deadline !== null ? formatDate(next.deadline) : escapeHtml(next.text)}${next.verified ? "" : " ⚠️ unverified"}`
+    : null;
+  const c = review.costs;
+  const waiver = c.waiver
+    ? ` · waiver: ${escapeHtml(truncate(c.waiver, 120))} (${c.waiverApplies === "yes" ? "applies to you" : c.waiverApplies === "no" ? "doesn't apply" : "may apply"})`
+    : "";
+  const text = [
+    `${heading}: <b>${escapeHtml(o.title)}</b>${o.organization ? ` — ${escapeHtml(o.organization)}` : ""}`,
+    `Readiness: <b>${READINESS_LABELS[review.readiness]}</b> · <code>${review.chance}/100</code> today`,
+    escapeHtml(review.summary),
+    ...(todos.length ? ["", "<b>To get to ~80%:</b>", ...todos] : []),
+    ...(review.todos.length > 6 ? [`…and ${review.todos.length - 6} more`] : []),
+    "",
+    ...(nextLine ? [nextLine] : []),
+    `Costs: ${escapeHtml(c.summary || "not found")}${waiver}`,
+  ].join("\n");
+  return { text: text + actionLinks(siteUrl, o.id, ["open", "prepare", "review"]), buttons: [] };
 }
 
 export const HELP_TEXT = [
@@ -317,6 +391,8 @@ export const HELP_TEXT = [
   "",
   "/due — deadlines in the next 14 days",
   "/list — open opportunities",
+  "/later — saved for later · /later &lt;id&gt; — save one for later",
+  "/review — review a saved one now · /review &lt;id&gt;",
   "/skip &lt;id&gt; · /applied &lt;id&gt;",
   "/providers — which models are cooling down",
   "/chat &lt;text&gt; — send to the chat even if it looks like a post",

@@ -120,6 +120,26 @@ describe("owner auth", () => {
     expect((await t.query(internal.vault.profileContext, {})).compiled).not.toContain("A123");
   });
 
+  it("gives models the owner's age but never the full date of birth", async () => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    vi.setSystemTime(new Date("2026-12-06T12:00:00Z"));
+    try {
+      const t = convexTest(schema, modules);
+      const sessionToken = await withSession(t);
+      const profile = await t.query(api.vault.getProfile, { sessionToken });
+      // Stored the way the profile page saves it (DD/MM/YYYY).
+      await t.mutation(api.vault.saveProfile, {
+        sessionToken,
+        profile: { ...profile, fullName: "Tobi", dateOfBirth: "14/03/2001" },
+      });
+      const { compiled } = await t.query(internal.vault.profileContext, {});
+      expect(compiled).toContain("Age: 25 (born 2001)");
+      expect(compiled).not.toContain("14/03/2001");
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it("only allows relative return paths after sign-in", () => {
     expect(safeReturnTo("/opportunities/1?go=apply")).toBe("/opportunities/1?go=apply");
     expect(safeReturnTo("https://evil.example")).toBe("/");
@@ -601,7 +621,13 @@ describe("chat usage and export", () => {
     const t = convexTest(schema, modules);
     const sessionToken = await withSession(t);
     const threadId = await t.run((ctx) =>
-      ctx.db.insert("chatThreads", { title: "Test", channel: "web", summary: null, summarizedThrough: null, updatedAt: 0 }),
+      ctx.db.insert("chatThreads", {
+        title: "Test",
+        channel: "web",
+        summary: null,
+        summarizedThrough: null,
+        updatedAt: 0,
+      }),
     );
     await t.run(async (ctx) => {
       await ctx.db.insert("chatMessages", { threadId, role: "user", content: "Draft it", pending: false, error: null });
@@ -622,7 +648,13 @@ describe("chat usage and export", () => {
       ],
     });
     const data = await t.query(api.chat.messages, { sessionToken, threadId });
-    expect(data?.thread.usage).toEqual({ calls: 2, promptTokens: 150, completionTokens: 30, cost: 0.002, unpricedCalls: 1 });
+    expect(data?.thread.usage).toEqual({
+      calls: 2,
+      promptTokens: 150,
+      completionTokens: 30,
+      cost: 0.002,
+      unpricedCalls: 1,
+    });
     const exported = await t.query(api.chat.exportThread, { sessionToken, threadId });
     expect(exported?.messages.map((m) => m.content)).toEqual(["Draft it", "Call {{phone}}"]);
   });

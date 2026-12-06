@@ -25,7 +25,7 @@ async function runDaily(ctx: ActionCtx, force: boolean): Promise<Delivery> {
     ...batch.reminders.map((r) => formatReminder(r, siteUrl, now)),
     ...batch.followUps.map((o) => formatFollowUp(o, siteUrl)),
   ];
-  const digest = batch.digest ? formatDigest(batch.digest, now) : null;
+  const digest = batch.digest ? formatDigest(batch.digest, now, siteUrl) : null;
   if (digest) messages.unshift(digest);
   if (messages.length === 0) return { attempted: 0, sent: 0 };
   // One failed message must not stop the rest. Reminders were already logged,

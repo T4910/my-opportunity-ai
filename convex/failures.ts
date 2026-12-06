@@ -23,6 +23,7 @@ import {
   type FailureTask,
 } from "./model/failures";
 import { escapeHtml, truncate } from "./model/text";
+import { TRACKED_STATUSES } from "./model/review";
 import { candidate, intake } from "./schema";
 
 const DAY = 24 * 60 * 60 * 1000;
@@ -71,10 +72,10 @@ export type FailureInput = Target & {
   attempts?: ReadonlyArray<Attempt>;
 };
 
-/** The one open failure for this piece of work: research and preparation are per opportunity. */
+/** The one open failure for this piece of work: research, preparation and reviews are per opportunity. */
 async function findOpen(ctx: QueryCtx, task: FailureTask, target: Target): Promise<Doc<"failures"> | null> {
   let rows: Array<Doc<"failures">> = [];
-  if ((task === "research" || task === "prepare") && target.opportunityId) {
+  if ((task === "research" || task === "prepare" || task === "review") && target.opportunityId) {
     const opportunityId = target.opportunityId;
     rows = await ctx.db
       .query("failures")
@@ -233,6 +234,18 @@ async function startRetry(ctx: MutationCtx, f: Doc<"failures">, delayMs = 0): Pr
       );
       return true;
     }
+    case "review": {
+      const o = f.opportunityId ? await ctx.db.get(f.opportunityId) : null;
+      if (!o || !TRACKED_STATUSES.includes(o.status)) return close();
+      await begin();
+      await ctx.db.patch(o._id, { reviewStartedAt: now + delayMs });
+      await ctx.scheduler.runAfter(delayMs, internal.reviewWorker.review, {
+        opportunityId: o._id,
+        telegramChatId: f.telegramChatId,
+        trigger: "retry",
+      });
+      return true;
+    }
     case "readSource": {
       const source = f.sourceId ? await ctx.db.get(f.sourceId) : null;
       if (!source || source.status === "ok") return close();
@@ -270,9 +283,9 @@ export const retryDue = internalMutation({
       .query("failures")
       .withIndex("by_status_next", (q) => q.eq("status", "retrying"))
       .collect();
-    // Runs are closed by runs.closeStale, which records their failure; research has no run.
+    // Runs are closed by runs.closeStale, which records their failure; research and reviews have no run.
     for (const f of retrying) {
-      if (f.task === "research" && now - f.lastTriedAt > STALE_RETRY_MS) {
+      if ((f.task === "research" || f.task === "review") && now - f.lastTriedAt > STALE_RETRY_MS) {
         await recordFailure(ctx, { ...f, error: "The retry stopped without finishing", attempts: [] });
       }
     }
