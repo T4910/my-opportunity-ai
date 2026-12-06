@@ -71,6 +71,7 @@ function memoryRepo() {
         }),
       recordResearchFailure: () => Effect.succeed(true),
       findSeen: (cs) => Effect.succeed(cs.map(() => null)),
+      attachIntake: () => Effect.void,
     }),
   );
   return { layer, saved };
@@ -129,6 +130,7 @@ describe("discovery budget", () => {
         save: () => Effect.fail(new StoreError({ message: "db down", cause: null })),
         recordResearchFailure: () => Effect.succeed(true),
         findSeen: (cs) => Effect.succeed(cs.map(() => null)),
+        attachIntake: () => Effect.void,
       }),
     );
     let charged = 0;

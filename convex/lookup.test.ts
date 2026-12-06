@@ -141,3 +141,19 @@ describe("saving a new round", () => {
     ]);
   });
 });
+
+describe("a repeat post", () => {
+  it("is kept under the opportunity's “What started this”", async () => {
+    const t = convexTest(schema, modules);
+    const id = await t.run((ctx) => ctx.db.insert("opportunities", opportunity("applied", Date.now())));
+    await t.mutation(internal.opportunities.attachIntake, {
+      ids: [id],
+      intake: { source: "telegram", text: "Chevening again!", imageStorageId: null, receivedAt: 5 },
+    });
+    const o = await t.run((ctx) => ctx.db.get(id));
+    expect(o?.intake.text).toBe("Chevening again!");
+    expect(o?.earlierIntakes?.map((i) => i.text)).toEqual([
+      "Chevening is open! https://www.chevening.org/scholarships",
+    ]);
+  });
+});

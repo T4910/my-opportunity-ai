@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vite-plus/test";
 import type { Id } from "../_generated/dataModel";
 import {
+  compareForList,
   findSeen,
   isSettled,
   RECHECK_AFTER_MS,
@@ -236,5 +237,28 @@ describe("Telegram: /find and already seen", () => {
     );
     expect(formatFind("nope", [], "").text).toMatch(/^Nothing saved matches “nope”/);
     expect(formatFind("", [], "").text).toMatch(/\/find chevening/);
+  });
+});
+
+describe("compareForList", () => {
+  it("puts the best chances first and ineligible last", () => {
+    const rows = [
+      { id: "inel", verdict: "ineligible", score: 30, deadline: 1 },
+      { id: "unl", verdict: "unlikely", score: 12, deadline: 1 },
+      { id: "none", verdict: null, score: null, deadline: 1 },
+      { id: "pos", verdict: "possible", score: 55, deadline: 1 },
+      { id: "str", verdict: "strong", score: 85, deadline: 1 },
+      { id: "unl2", verdict: "unlikely", score: 30, deadline: 5 },
+      { id: "unl3", verdict: "unlikely", score: 30, deadline: 2 },
+    ];
+    expect([...rows].sort(compareForList).map((r) => r.id)).toEqual([
+      "str",
+      "pos",
+      "unl3",
+      "unl2",
+      "unl",
+      "none",
+      "inel",
+    ]);
   });
 });

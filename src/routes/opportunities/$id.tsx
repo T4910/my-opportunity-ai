@@ -394,7 +394,7 @@ function OpportunityPage() {
             a.referral !== "no" && a.referral !== "unknown" ? <span className="meta">referral {a.referral}</span> : null
           }
         >
-          <ol className="list-decimal space-y-1 pl-5 text-sm">
+          <ol className="list-decimal space-y-3 pl-5 text-sm leading-relaxed">
             {a.reasons.map((r) => (
               <li key={r}>{r}</li>
             ))}

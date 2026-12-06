@@ -66,20 +66,18 @@ function Chip({
   dot,
   muted,
   onClick,
-  title,
 }: {
   children: ReactNode;
   active?: boolean;
   dot?: boolean;
   muted?: boolean;
   onClick?: () => void;
-  title?: string;
 }) {
   return (
     <button
       type="button"
-      title={title}
       onClick={onClick}
+      aria-expanded={active}
       className={cn(
         "inline-flex max-w-full items-center gap-1.5 border px-1.5 py-0.5 text-left text-xs leading-snug hover:bg-background",
         active && "bg-background text-foreground",
@@ -126,10 +124,10 @@ function AddItem({ placeholder, onAdd }: { placeholder: string; onAdd: (text: st
   );
 }
 
-/** The expanded briefing under a cell's tags. */
+/** The expanded briefing, right under the tag it belongs to. */
 function Briefing({ children, actions }: { children: ReactNode; actions?: ReactNode }) {
   return (
-    <div className="mt-1.5 space-y-1.5 border border-dashed bg-background p-2 text-xs">
+    <div className="mb-1 w-full space-y-1.5 border border-dashed bg-background p-2 text-xs">
       <div className="whitespace-pre-wrap break-words">{children}</div>
       {actions && <div className="flex flex-wrap gap-x-3 gap-y-1">{actions}</div>}
     </div>
@@ -137,10 +135,13 @@ function Briefing({ children, actions }: { children: ReactNode; actions?: ReactN
 }
 
 const linkButton = "meta hover:text-foreground";
+/** An action that starts work (review now): a link with a dashed underline, so it reads as clickable. */
+const actionLink =
+  "meta text-foreground underline decoration-dashed decoration-muted-foreground underline-offset-4 hover:decoration-foreground";
 
 const SHOWN = 4;
 
-/** Tags with one expandable at a time, a "+k more" toggle and an add box. */
+/** Stacked tags, one expandable at a time (its details open right under it), a "+k more" toggle and an add box. */
 function TagCell<T>({
   items,
   keyOf,
@@ -161,15 +162,20 @@ function TagCell<T>({
   const [open, setOpen] = useState<string | null>(null);
   const [all, setAll] = useState(false);
   const shown = all ? items : items.slice(0, SHOWN);
-  const current = items.find((item) => keyOf(item) === open);
   return (
     <div className="min-w-0">
-      <div className="flex flex-wrap items-center gap-1">
-        {shown.map((item) => (
-          <span key={keyOf(item)} className="max-w-full">
-            {chip(item, open === keyOf(item), () => setOpen(open === keyOf(item) ? null : keyOf(item)))}
-          </span>
-        ))}
+      <ul className="flex flex-col items-start gap-1">
+        {shown.map((item) => {
+          const key = keyOf(item);
+          return (
+            <li key={key} className="w-full">
+              {chip(item, open === key, () => setOpen(open === key ? null : key))}
+              {open === key && <div className="mt-1">{briefing(item, () => setOpen(null))}</div>}
+            </li>
+          );
+        })}
+      </ul>
+      <div className="mt-1 flex flex-wrap items-center gap-x-2">
         {items.length > SHOWN && (
           <button type="button" className={linkButton} onClick={() => setAll(!all)}>
             {all ? "less" : `+${items.length - SHOWN} more`}
@@ -177,7 +183,6 @@ function TagCell<T>({
         )}
         <AddItem placeholder={addPlaceholder} onAdd={onAdd} />
       </div>
-      {current && briefing(current, () => setOpen(null))}
       {error && <p className="meta mt-1 text-bad">{error}</p>}
     </div>
   );
@@ -195,7 +200,7 @@ function RequirementsCell({ row }: { row: Row }) {
       onAdd={(text) => run({ op: "addRequirement", text })}
       error={error}
       chip={(r, open, toggle) => (
-        <Chip dot={r.met} muted={r.met} active={open} onClick={toggle} title={r.text}>
+        <Chip dot={r.met} muted={r.met} active={open} onClick={toggle}>
           {r.text}
         </Chip>
       )}
@@ -244,7 +249,7 @@ function TodosCell({ row }: { row: Row }) {
       onAdd={(text) => run({ op: "addTodo", text })}
       error={error}
       chip={(t, open, toggle) => (
-        <Chip active={open} onClick={toggle} title={t.text}>
+        <Chip active={open} onClick={toggle}>
           {t.priority === "high" && !t.own ? "! " : ""}
           {t.text}
         </Chip>
@@ -307,7 +312,7 @@ function ReadinessCell({ row }: { row: Row }) {
   ) : (
     <button
       type="button"
-      className={linkButton}
+      className={actionLink}
       onClick={() => void reviewNow({ id: row._id }).catch((err) => setError(errorMessage(err)))}
     >
       review now
@@ -554,9 +559,10 @@ const columns = helper.columns([
 
 const WIDTHS: Record<string, string> = {
   opportunity: "w-44 min-w-44 max-w-44 sm:w-56 sm:min-w-56 sm:max-w-56",
-  requirements: "min-w-60",
-  todos: "min-w-56",
-  status: "min-w-40",
+  // Fixed widths: long tags are cut at the column's edge and read in full when opened.
+  requirements: "w-64 min-w-64 max-w-64",
+  todos: "w-60 min-w-60 max-w-60",
+  status: "min-w-44",
   rating: "min-w-36",
   deadline: "min-w-40",
   cost: "min-w-52",
@@ -599,9 +605,9 @@ export function TrackerTable() {
                     scope="col"
                     aria-sort={sorted === "asc" ? "ascending" : sorted === "desc" ? "descending" : undefined}
                     className={cn(
-                      "label-caps border-b bg-card px-3 py-2 text-left align-bottom font-normal",
+                      "label-caps border-r border-b bg-card px-3 py-2 text-left align-bottom font-normal last:border-r-0",
                       WIDTHS[header.column.id],
-                      pinned && "sticky left-0 z-20 border-r",
+                      pinned && "sticky left-0 z-20",
                     )}
                   >
                     {header.column.getCanSort() ? (
@@ -631,9 +637,9 @@ export function TrackerTable() {
                 <td
                   key={cell.id}
                   className={cn(
-                    "border-b px-3 py-2.5 align-top",
+                    "border-r border-b px-3 py-2.5 align-top last:border-r-0",
                     WIDTHS[cell.column.id],
-                    cell.column.id === "opportunity" && "sticky left-0 z-10 border-r bg-card",
+                    cell.column.id === "opportunity" && "sticky left-0 z-10 bg-card",
                   )}
                 >
                   <table.FlexRender cell={cell} />

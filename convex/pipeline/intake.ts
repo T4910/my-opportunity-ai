@@ -46,6 +46,11 @@ export class IntakeRepo extends Context.Service<
     recordResearchFailure(failure: ResearchFailure): Effect.Effect<boolean, StoreError>;
     /** For each candidate, the saved opportunity it already is when research should not run again (model/lookup.ts). */
     findSeen(candidates: ReadonlyArray<Candidate>): Effect.Effect<Array<SeenCard | null>, StoreError>;
+    /** Keeps the post (text, screenshot) on opportunities it turned out to be, under "What started this". */
+    attachIntake(
+      ids: ReadonlyArray<Id<"opportunities">>,
+      intake: OpportunityDraft["intake"],
+    ): Effect.Effect<void, StoreError>;
   }
 >()("opportunitist/pipeline/IntakeRepo") {
   // Return types are spelled out to avoid a circular inference through `internal`.
@@ -70,6 +75,10 @@ export class IntakeRepo extends Context.Service<
               candidate: { ...failure.candidate, urls: [...failure.candidate.urls] },
             }),
           ).pipe(Effect.map((id) => id !== null)),
+        attachIntake: (ids, intake) =>
+          call<null>("attachIntake", () =>
+            ctx.runMutation(internal.opportunities.attachIntake, { ids: [...ids], intake }),
+          ).pipe(Effect.asVoid),
         findSeen: (candidates) =>
           call<Array<SeenCard | null>>("findSeen", () =>
             ctx.runQuery(internal.opportunities.seenFor, {
@@ -413,6 +422,15 @@ export const researchCandidates = Effect.fn("researchCandidates")(function* (
     if (!match) fresh.push(candidate);
     else if (!seen.some((s) => s.id === match.id)) seen.push(match);
   });
+  if (seen.length) {
+    const receivedAt = yield* Clock.currentTimeMillis;
+    yield* repo
+      .attachIntake(
+        seen.map((s) => s.id as Id<"opportunities">),
+        { source: input.source, text: truncate(input.text, 8_000), imageStorageId: input.imageStorageId, receivedAt },
+      )
+      .pipe(Effect.catch((e) => Effect.logError(`could not attach the post to seen opportunities: ${e.message}`)));
+  }
   const candidates = fresh.slice(0, MAX_CANDIDATES);
   const skipped = fresh.slice(MAX_CANDIDATES).map((c) => c.title);
   // "Research again" on one opportunity updates it, if the post still reads as that one opportunity.

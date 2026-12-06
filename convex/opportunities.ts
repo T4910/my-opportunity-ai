@@ -15,7 +15,14 @@ import {
 import { canonicalUrl } from "./model/text";
 import { resolveFailure } from "./failures";
 import { enqueueIntake } from "./runs";
-import { findSeen, isSettled, searchOpportunities, skipResearchFor, statusSummary } from "./model/lookup";
+import {
+  compareForList,
+  findSeen,
+  isSettled,
+  searchOpportunities,
+  skipResearchFor,
+  statusSummary,
+} from "./model/lookup";
 import type { SeenCard } from "./model/telegram";
 
 /** What the pipeline produces for one opportunity. */
@@ -200,7 +207,7 @@ export const list = ownerQuery({
         score: o.assessment?.score ?? null,
         verdict: o.assessment?.verdict ?? null,
       }))
-      .sort((a, b) => (a.deadline ?? Number.MAX_SAFE_INTEGER) - (b.deadline ?? Number.MAX_SAFE_INTEGER));
+      .sort(compareForList);
   },
 });
 
@@ -302,6 +309,20 @@ export const seenFor = internalQuery({
       const match = findSeen(candidate, rows);
       return match && skipResearchFor(match, now) ? toSeenCard(match) : null;
     });
+  },
+});
+
+/**
+ * A post that turned out to be an opportunity already saved: kept under its
+ * "What started this", as a new research run would have done.
+ */
+export const attachIntake = internalMutation({
+  args: { ids: v.array(v.id("opportunities")), intake },
+  handler: async (ctx, { ids, intake: incoming }) => {
+    for (const id of ids) {
+      const o = await ctx.db.get(id);
+      if (o) await ctx.db.patch(id, withIntake(o, incoming));
+    }
   },
 });
 

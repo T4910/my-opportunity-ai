@@ -20,12 +20,14 @@ function memoryRepo(
 ) {
   const saved: Array<{ id: Id<"opportunities">; draft: OpportunityDraft }> = [];
   const researchFailures: Array<ResearchFailure> = [];
+  const attached: Array<{ ids: Array<string>; text: string }> = [];
   const layer = Layer.succeed(
     IntakeRepo,
     IntakeRepo.of({
       profileContext: () => Effect.succeed({ compiled: profile, tracks: ["frontend", "research"] }),
       recordResearchFailure: (failure) => Effect.sync(() => (researchFailures.push(failure), recorded)),
       findSeen: (cs) => Effect.succeed(cs.map((c) => known.find((k) => k.title === c.title) ?? null)),
+      attachIntake: (ids, intake) => Effect.sync(() => void attached.push({ ids: [...ids], text: intake.text })),
       save: (draft, targetId) =>
         Effect.sync(() => {
           const row = saved.find((s) => (targetId ? s.id === targetId : s.draft.dedupeKey === draft.dedupeKey));
@@ -39,7 +41,7 @@ function memoryRepo(
         }),
     }),
   );
-  return { layer, saved, researchFailures };
+  return { layer, saved, researchFailures, attached };
 }
 
 const OFFICIAL = "https://www.ed.ac.uk/studying/postgraduate/msc-ai";
@@ -244,6 +246,8 @@ describe("already seen", () => {
     );
     expect(result.seen).toEqual([known]);
     expect(result.cards).toEqual([]);
+    // The post is kept under the opportunity's "What started this".
+    expect(repo.attached).toEqual([{ ids: ["opp9"], text: "Funded MSc AI at Edinburgh!" }]);
     expect(web.log.searches).toEqual([]);
     expect(llm.calls).toHaveLength(1);
   });
