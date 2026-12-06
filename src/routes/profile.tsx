@@ -307,8 +307,76 @@ function ProfileForm({ initial }: { initial: Profile }) {
   );
 }
 
+type DocumentFields = {
+  _id: Id<"documents">;
+  kind: DocKind;
+  title: string;
+  track: string | null;
+  summary: string | null;
+};
+
+function DocumentForm({ doc, onDone }: { doc: DocumentFields; onDone: () => void }) {
+  const update = useOwnerMutation(api.vault.updateDocument);
+  const [kind, setKind] = useState<DocKind>(doc.kind);
+  const [title, setTitle] = useState(doc.title);
+  const [track, setTrack] = useState(doc.track ?? "");
+  const [summary, setSummary] = useState(doc.summary ?? "");
+  const [error, setError] = useState<string | null>(null);
+  return (
+    <form
+      className="grid gap-2 sm:grid-cols-[8rem_1fr_8rem]"
+      onSubmit={(e) => {
+        e.preventDefault();
+        void update({ id: doc._id, kind, title, track: kind === "cv" ? track : null, summary })
+          .then(onDone)
+          .catch((err) => setError(errorMessage(err)));
+      }}
+    >
+      <select
+        aria-label="Kind"
+        className="h-9 rounded-sm border bg-background px-2 text-sm"
+        value={kind}
+        onChange={(e) => setKind(e.target.value as DocKind)}
+      >
+        {DOC_KINDS.map((k) => (
+          <option key={k} value={k}>
+            {k}
+          </option>
+        ))}
+      </select>
+      <Input aria-label="Title" placeholder="Title" value={title} onChange={(e) => setTitle(e.target.value)} />
+      <Input
+        aria-label="CV track"
+        placeholder="CV track"
+        disabled={kind !== "cv"}
+        value={track}
+        onChange={(e) => setTrack(e.target.value)}
+      />
+      <Textarea
+        aria-label="Summary"
+        className="sm:col-span-3"
+        rows={3}
+        placeholder="Summary: what this document shows (optional)"
+        value={summary}
+        onChange={(e) => setSummary(e.target.value)}
+      />
+      <div className="flex items-center gap-2 sm:col-span-3">
+        <Button type="submit" size="sm">
+          Save document
+        </Button>
+        <Button type="button" size="sm" variant="outline" onClick={onDone}>
+          Cancel
+        </Button>
+        {error && <span className="meta text-bad">{error}</span>}
+      </div>
+    </form>
+  );
+}
+
 function Documents() {
   const docs = useOwnerQuery(api.vault.listDocuments, {});
+  const [editing, setEditing] = useState<Id<"documents"> | null>(null);
+  const editingDoc = docs?.find((d) => d._id === editing);
   const generateUploadUrl = useOwnerMutation(api.vault.generateUploadUrl);
   const addDocument = useOwnerMutation(api.vault.addDocument);
   const removeDocument = useOwnerMutation(api.vault.removeDocument);
@@ -373,6 +441,11 @@ function Documents() {
         </div>
       </form>
       {status && <p className="meta mb-2">{status}</p>}
+      {editingDoc && (
+        <div className="mb-4">
+          <DocumentForm key={editingDoc._id} doc={editingDoc} onDone={() => setEditing(null)} />
+        </div>
+      )}
       {docs === undefined ? (
         <Loading />
       ) : (
@@ -388,11 +461,25 @@ function Documents() {
               }
               meta={`${d.track ? `${d.track} · ` : ""}${Math.ceil(d.size / 1024)} KB`}
               actions={
-                <button type="button" className="hover:text-bad" onClick={() => void removeDocument({ id: d._id })}>
-                  delete
-                </button>
+                <>
+                  <button type="button" className="hover:text-foreground" onClick={() => setEditing(d._id)}>
+                    edit
+                  </button>
+                  <button
+                    type="button"
+                    className="hover:text-bad"
+                    onClick={() => {
+                      if (editing === d._id) setEditing(null);
+                      void removeDocument({ id: d._id });
+                    }}
+                  >
+                    delete
+                  </button>
+                </>
               }
-            />
+            >
+              {d.summary && <p className="text-sm text-muted-foreground">{d.summary}</p>}
+            </Item>
           ))}
         </ItemList>
       )}
