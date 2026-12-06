@@ -160,3 +160,37 @@ export const ChatReply = Schema.Struct({
     }),
   ).annotate({ description: "New facts about the user worth saving to their profile. Usually empty." }),
 });
+
+// ---- review ---------------------------------------------------------------
+
+export const ReviewOutput = Schema.Struct({
+  readiness: Schema.Literals(["ready", "close", "needsWork", "longShot"]).annotate({
+    description:
+      "ready: could reach an ~80% chance now; close: a few to-dos away; needsWork: months of work; longShot: unlikely even then",
+  }),
+  chance: Schema.Int.annotate({ description: "0-100: the realistic chance if they applied today" }),
+  summary: s("One or two plain sentences: where the applicant stands and what reaching ~80% needs"),
+  todos: Schema.Array(
+    Schema.Struct({
+      text: s("A short tag, under 6 words, e.g. 'IELTS 7.0+', 'Certified transcript', 'Lead a project'"),
+      detail: s("What exactly to do, why it matters for this opportunity, and by when"),
+      priority: Schema.Literals(["high", "medium", "low"]),
+    }),
+  ).annotate({ description: "What to do to get ready, most important first. At most 8. Empty if nothing is needed" }),
+  nextDeadline: Schema.Struct({
+    iso: nullableString("The next open application deadline YYYY-MM-DD read on a fetched page, else null"),
+    text: s("That deadline as written, or an expected window like 'usually opens in October'; empty if unknown"),
+    sourceUrl: nullableString("URL of the fetched page it was read on, else null"),
+  }),
+  costs: Schema.Struct({
+    summary: s("One short line, e.g. '£80 application fee; waiver for Nigerian applicants'"),
+    applicationFee: s("The application fee as stated, 'none', or empty if not found"),
+    otherFees: s("Other costs to apply: tests, transcripts, courier, deposits, visa. Empty if none found"),
+    waiver: s("Any fee waiver and who qualifies, or empty if none found"),
+    waiverApplies: Schema.Literals(["yes", "no", "unknown"]).annotate({
+      description: "Whether the waiver applies to this applicant, from their profile",
+    }),
+    sourceUrl: nullableString("URL of the fetched page the fees were read on, else null"),
+  }),
+});
+export type ReviewOutput = typeof ReviewOutput.Type;

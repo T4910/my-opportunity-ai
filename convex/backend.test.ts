@@ -621,7 +621,13 @@ describe("chat usage and export", () => {
     const t = convexTest(schema, modules);
     const sessionToken = await withSession(t);
     const threadId = await t.run((ctx) =>
-      ctx.db.insert("chatThreads", { title: "Test", channel: "web", summary: null, summarizedThrough: null, updatedAt: 0 }),
+      ctx.db.insert("chatThreads", {
+        title: "Test",
+        channel: "web",
+        summary: null,
+        summarizedThrough: null,
+        updatedAt: 0,
+      }),
     );
     await t.run(async (ctx) => {
       await ctx.db.insert("chatMessages", { threadId, role: "user", content: "Draft it", pending: false, error: null });
@@ -642,7 +648,13 @@ describe("chat usage and export", () => {
       ],
     });
     const data = await t.query(api.chat.messages, { sessionToken, threadId });
-    expect(data?.thread.usage).toEqual({ calls: 2, promptTokens: 150, completionTokens: 30, cost: 0.002, unpricedCalls: 1 });
+    expect(data?.thread.usage).toEqual({
+      calls: 2,
+      promptTokens: 150,
+      completionTokens: 30,
+      cost: 0.002,
+      unpricedCalls: 1,
+    });
     const exported = await t.query(api.chat.exportThread, { sessionToken, threadId });
     expect(exported?.messages.map((m) => m.content)).toEqual(["Draft it", "Call {{phone}}"]);
   });

@@ -271,9 +271,10 @@ describe("formatPrepared", () => {
     );
     expect(message.text).toContain("Google Form pre-filled");
     expect(message.text).toContain("{{phone}}");
-    expect(message.buttons[0]?.map((b) => b.url)).toEqual([
-      "https://opp.example/opportunities/abc",
-      "https://opp.example/opportunities/abc?go=apply",
-    ]);
+    // The links sit on their own line, after a blank line.
+    expect(message.text).toMatch(
+      /\n\n<a href="https:\/\/opp\.example\/opportunities\/abc">\[Open\]<\/a> · <a href="https:\/\/opp\.example\/opportunities\/abc\?go=apply">\[Apply\]<\/a>$/,
+    );
+    expect(message.buttons).toEqual([]);
   });
 });

@@ -3,7 +3,15 @@
  * and what they say. Pure; convex/reminders.ts does the I/O.
  */
 import type { Doc, Id } from "../_generated/dataModel";
-import { daysUntil, deadlineLabel, formatDate, type InlineButton, type OutgoingMessage } from "./telegram";
+import {
+  actionLink,
+  actionLinks,
+  daysUntil,
+  deadlineLabel,
+  formatDate,
+  type InlineButton,
+  type OutgoingMessage,
+} from "./telegram";
 import { escapeHtml } from "./text";
 
 export type ReminderSettings = Pick<
@@ -99,10 +107,6 @@ export function dueFollowUps(
   );
 }
 
-function link(siteUrl: string, id: string, suffix = ""): InlineButton | null {
-  return siteUrl ? { text: suffix ? "🚀 Apply" : "📋 Open", url: `${siteUrl}/opportunities/${id}${suffix}` } : null;
-}
-
 export function formatReminder(r: DueReminder, siteUrl: string, now: number): OutgoingMessage {
   const o = r.opportunity;
   const urgency = r.days === 0 ? "🚨 Due today" : r.days === 1 ? "⏰ Due tomorrow" : `⏰ Due in ${r.days} days`;
@@ -111,18 +115,17 @@ export function formatReminder(r: DueReminder, siteUrl: string, now: number): Ou
       ? "Your application is prepared. Review it and submit."
       : "Not prepared yet.";
   const id = o._id;
+  const prepared = o.preparedAt !== undefined;
   const first: Array<InlineButton> = [];
-  if (o.preparedAt === undefined) first.push({ text: "✍️ Prepare application", callback_data: `draft:${id}` });
-  const open = link(siteUrl, id);
-  const apply = link(siteUrl, id, "?go=apply");
-  if (open) first.push(open);
-  if (apply && o.preparedAt !== undefined) first.push(apply);
+  if (!prepared) first.push({ text: "✍️ Prepare", callback_data: `draft:${id}` });
+  first.push({ text: "🗓 Save for later", callback_data: `later:${id}` });
   return {
-    text: [
-      `${urgency}: <b>${escapeHtml(o.title)}</b>${o.organization ? ` — ${escapeHtml(o.organization)}` : ""}`,
-      `${deadlineLabel(o, now)}${o.score !== null ? ` · <code>${o.score}/100</code>` : ""}`,
-      nextStep,
-    ].join("\n"),
+    text:
+      [
+        `${urgency}: <b>${escapeHtml(o.title)}</b>${o.organization ? ` — ${escapeHtml(o.organization)}` : ""}`,
+        `${deadlineLabel(o, now)}${o.score !== null ? ` · <code>${o.score}/100</code>` : ""}`,
+        nextStep,
+      ].join("\n") + actionLinks(siteUrl, id, prepared ? ["open", "apply", "later"] : ["open", "prepare", "later"]),
     buttons: [
       first,
       [
@@ -135,18 +138,22 @@ export function formatReminder(r: DueReminder, siteUrl: string, now: number): Ou
 
 export function formatFollowUp(o: ReminderOpportunity, siteUrl: string): OutgoingMessage {
   const since = o.appliedAt === null ? "" : ` on ${formatDate(o.appliedAt)}`;
-  const open = link(siteUrl, o._id);
   return {
-    text: [
-      `📬 Follow up? You applied to <b>${escapeHtml(o.title)}</b>${o.organization ? ` — ${escapeHtml(o.organization)}` : ""}${since}.`,
-      "If you haven't heard back, a short polite follow-up email is usually fine now.",
-    ].join("\n"),
-    buttons: open ? [[open]] : [],
+    text:
+      [
+        `📬 Follow up? You applied to <b>${escapeHtml(o.title)}</b>${o.organization ? ` — ${escapeHtml(o.organization)}` : ""}${since}.`,
+        "If you haven't heard back, a short polite follow-up email is usually fine now.",
+      ].join("\n") + actionLinks(siteUrl, o._id, ["open"]),
+    buttons: [],
   };
 }
 
 /** The Monday digest: deadlines in the next four weeks and where things stand. */
-export function formatDigest(opportunities: ReadonlyArray<ReminderOpportunity>, now: number): OutgoingMessage | null {
+export function formatDigest(
+  opportunities: ReadonlyArray<ReminderOpportunity>,
+  now: number,
+  siteUrl = "",
+): OutgoingMessage | null {
   const open = opportunities.filter((o) => OPEN.has(o.status));
   if (open.length === 0) return null;
   const upcoming = open
@@ -165,7 +172,7 @@ export function formatDigest(opportunities: ReadonlyArray<ReminderOpportunity>, 
     .slice(0, 15)
     .map(
       (o) =>
-        `• <b>${escapeHtml(o.title)}</b> — ${deadlineLabel(o, now)}${o.status === "preparing" ? " · prepared" : ""}`,
+        `• <b>${escapeHtml(o.title)}</b> — ${deadlineLabel(o, now)}${o.status === "preparing" ? " · prepared" : ""}${siteUrl ? ` ${actionLink(siteUrl, o._id)}` : ""}`,
     );
   return {
     text: [

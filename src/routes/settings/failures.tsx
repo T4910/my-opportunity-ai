@@ -16,6 +16,7 @@ const TASK_LABELS: Record<Failure["task"], string> = {
   intake: "message",
   prepare: "application",
   readSource: "linked page",
+  review: "review",
 };
 
 function useNow(intervalMs = 30_000) {

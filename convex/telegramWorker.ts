@@ -10,6 +10,7 @@ import { internalAction, type ActionCtx } from "./_generated/server";
 import { internal } from "./_generated/api";
 import {
   HELP_TEXT,
+  actionLink,
   deadlineLabel,
   formatErrorLog,
   formatFailures,
@@ -19,36 +20,82 @@ import {
   type OutgoingMessage,
   type TgUpdate,
 } from "./model/telegram";
-import { escapeHtml } from "./model/text";
+import { READINESS_LABELS, STATUS_LABELS, type Readiness, type Status } from "./model/review";
+import { escapeHtml, truncate } from "./model/text";
+import { formatDate } from "./model/telegram";
+import { optionalEnv } from "./lib/env";
 import { Notifier } from "./services/Notifier";
 import { runApp } from "./services/runtime";
 
 const DAY = 24 * 60 * 60 * 1000;
 
+const siteUrl = () => optionalEnv("SITE_URL")?.replace(/\/+$/, "") ?? "";
+
 const call = <A>(f: () => Promise<A>) =>
   Effect.tryPromise({ try: f, catch: (cause) => (cause instanceof Error ? cause : new Error(String(cause))) });
 
+type ListRow = {
+  id: string;
+  title: string;
+  organization: string;
+  status: string;
+  deadline: number | null;
+  deadlineVerified: boolean;
+  deadlineText: string;
+  score: number | null;
+  readiness?: Readiness | null;
+  nextDeadline?: number | null;
+};
+
 function listMessage(
   heading: string,
-  rows: ReadonlyArray<{
-    id: string;
-    title: string;
-    organization: string;
-    status: string;
-    deadline: number | null;
-    deadlineVerified: boolean;
-    deadlineText: string;
-    score: number | null;
-  }>,
+  rows: ReadonlyArray<ListRow>,
   now: number,
+  empty = "Nothing here.",
 ): OutgoingMessage {
-  if (rows.length === 0) return { text: `${heading}\nNothing here.`, buttons: [] };
-  const lines = rows.map(
-    (r) =>
-      `• <b>${escapeHtml(r.title)}</b>${r.organization ? ` — ${escapeHtml(r.organization)}` : ""}\n  <code>${r.score ?? "–"}/100</code> · ${r.status} · ${deadlineLabel(r, now)}\n  <code>${r.id}</code>`,
-  );
+  if (rows.length === 0) return { text: `${heading}\n${empty}`, buttons: [] };
+  const site = siteUrl();
+  const lines = rows.map((r) => {
+    const readiness = r.readiness ? ` · ${READINESS_LABELS[r.readiness]}` : "";
+    const next = r.nextDeadline ? ` · next ${formatDate(r.nextDeadline)}` : "";
+    const status = STATUS_LABELS[r.status as Status] ?? r.status;
+    return `• <b>${escapeHtml(r.title)}</b>${r.organization ? ` — ${escapeHtml(r.organization)}` : ""}\n  <code>${r.score ?? "–"}/100</code> · ${status}${readiness} · ${deadlineLabel(r, now)}${next}\n  <code>${r.id}</code>${site ? ` · ${actionLink(site, r.id)}` : ""}`;
+  });
   return { text: `${heading}\n${lines.join("\n")}`, buttons: [] };
 }
+
+/** "Saved for later: <title>", with its link. */
+const confirmation = (icon: string, title: string, id: string) => ({
+  text: `${icon}: <b>${escapeHtml(title)}</b>${siteUrl() ? `\n\n${actionLink(siteUrl(), id)}` : ""}`,
+  buttons: [],
+});
+
+const NEW_STATUS = { skip: "skipped", applied: "applied", later: "later" } as const;
+const DONE_LABEL = { skip: "⏭ Skipped", applied: "✅ Marked applied", later: "🗓 Saved for later" } as const;
+
+/** `/skip`, `/applied`, `/later` or `/review` with an id typed in the chat. */
+const actOn = (ctx: ActionCtx, chatId: number, name: "skip" | "applied" | "later" | "review", typed: string) =>
+  Effect.gen(function* () {
+    const notifier = yield* Notifier;
+    const id = yield* call(() => ctx.runQuery(internal.opportunities.resolveId, { id: typed }));
+    if (!id)
+      return yield* notifier.send(chatId, { text: "No opportunity with that id. Use /list to see ids.", buttons: [] });
+    if (name === "review") {
+      const { title, started } = yield* call(() =>
+        ctx.runMutation(internal.reviews.reviewFromTelegram, { id, chatId }),
+      );
+      return yield* notifier.send(chatId, {
+        text: started
+          ? `🧭 Reviewing <b>${escapeHtml(title)}</b>…`
+          : `🧭 Already reviewing <b>${escapeHtml(title)}</b>.`,
+        buttons: [],
+      });
+    }
+    const { title } = yield* call(() =>
+      ctx.runMutation(internal.opportunities.setStatusInternal, { id, status: NEW_STATUS[name] }),
+    );
+    return yield* notifier.send(chatId, confirmation(DONE_LABEL[name], title, id));
+  });
 
 const handleCommand = (ctx: ActionCtx, chatId: number, command: Command) =>
   Effect.gen(function* () {
@@ -88,25 +135,33 @@ const handleCommand = (ctx: ActionCtx, chatId: number, command: Command) =>
         const rows = yield* call(() => ctx.runQuery(internal.failures.logTail, { limit: 10 }));
         return yield* notifier.send(chatId, formatErrorLog(rows));
       }
-      case "skip":
-      case "applied": {
-        const id = yield* call(() => ctx.runQuery(internal.opportunities.resolveId, { id: command.id }));
-        if (!id)
+      case "later":
+      case "review": {
+        if (command.id !== null) return yield* actOn(ctx, chatId, command.name, command.id);
+        const rows = yield* call(() => ctx.runQuery(internal.reviews.trackedList, {}));
+        if (command.name === "later")
+          return yield* notifier.send(
+            chatId,
+            listMessage(
+              "<b>Saved for later and preparing</b>",
+              rows,
+              now,
+              "Nothing saved for later. Press 🗓 under an opportunity, or send /later &lt;id&gt;.",
+            ),
+          );
+        if (rows.length === 0)
           return yield* notifier.send(chatId, {
-            text: "No opportunity with that id. Use /list to see ids.",
+            text: "Nothing to review: save an opportunity for later or start preparing one first.",
             buttons: [],
           });
-        const { title } = yield* call(() =>
-          ctx.runMutation(internal.opportunities.setStatusInternal, {
-            id,
-            status: command.name === "skip" ? "skipped" : "applied",
-          }),
-        );
         return yield* notifier.send(chatId, {
-          text: `${command.name === "skip" ? "⏭ Skipped" : "✅ Marked applied"}: <b>${escapeHtml(title)}</b>`,
-          buttons: [],
+          text: "<b>Review which one?</b> I'll check what you need to get ready, the next deadline and the costs.",
+          buttons: rows.slice(0, 8).map((r) => [{ text: `🧭 ${truncate(r.title, 40)}`, callback_data: `rv:${r.id}` }]),
         });
       }
+      case "skip":
+      case "applied":
+        return yield* actOn(ctx, chatId, command.name, command.id);
       case "chat":
         if (!command.text) {
           return yield* notifier.send(chatId, {
@@ -183,16 +238,17 @@ export const handleUpdate = internalAction({
               );
               return yield* notifier.answerCallback(inbound.callbackId, "Preparing…");
             }
+            if (action.kind === "review") {
+              const { started } = yield* call(() =>
+                ctx.runMutation(internal.reviews.reviewFromTelegram, { id, chatId: inbound.chatId }),
+              );
+              return yield* notifier.answerCallback(inbound.callbackId, started ? "Reviewing…" : "Already reviewing.");
+            }
+            const kind = action.kind;
             const { title } = yield* call(() =>
-              ctx.runMutation(internal.opportunities.setStatusInternal, {
-                id,
-                status: action.kind === "skip" ? "skipped" : "applied",
-              }),
+              ctx.runMutation(internal.opportunities.setStatusInternal, { id, status: NEW_STATUS[kind] }),
             );
-            return yield* notifier.answerCallback(
-              inbound.callbackId,
-              `${action.kind === "skip" ? "Skipped" : "Marked applied"}: ${title}`,
-            );
+            return yield* notifier.answerCallback(inbound.callbackId, `${DONE_LABEL[kind].slice(2).trim()}: ${title}`);
           }
           case "intake":
           case "ignored":
