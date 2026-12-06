@@ -5,6 +5,7 @@ import { internal } from "./_generated/api";
 import { ownerMutation, ownerQuery } from "./lib/owner";
 import { canonicalUrl } from "./model/text";
 import { mergeSeen } from "./pipeline/discovery";
+import { logError } from "./failures";
 
 export const MAX_SOURCES = 15;
 /** A check that started this long ago is assumed dead and can be claimed again. */
@@ -42,6 +43,13 @@ export const recordCheck = internalMutation({
   handler: async (ctx, { id, checkedAt, error, seenKeys }) => {
     const source = await ctx.db.get(id);
     if (!source) return;
+    if (error)
+      await logError(ctx, {
+        scope: "task:discovery",
+        label: source.label || source.url,
+        kind: "failed",
+        message: error,
+      });
     await ctx.db.patch(id, {
       lastCheckedAt: checkedAt,
       lastError: error,

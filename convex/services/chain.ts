@@ -42,12 +42,12 @@ export const runChain = Effect.fn("runChain")(function* <A>(label: string, steps
         yield* store.recordUsage(step.key, true, null);
         return result.success;
       }
-      yield* store.recordUsage(step.key, false, rejection);
+      yield* store.recordUsage(step.key, false, rejection, { label, kind: "rejected", status: null });
       attempts.push({ key: step.key, outcome: rejection });
       continue;
     }
     const failure = classifyFailure(result.failure.cause ?? result.failure);
-    yield* store.recordUsage(step.key, false, failure.message);
+    yield* store.recordUsage(step.key, false, failure.message, { label, kind: failure.kind, status: failure.status });
     const until = cooldownUntil(failure.kind, yield* Clock.currentTimeMillis, failure.retryAfterMs);
     if (until !== null) yield* store.setCooldown(step.key, until, `${failure.kind}: ${failure.message.slice(0, 200)}`);
     attempts.push({ key: step.key, outcome: `${failure.kind}${failure.status ? ` ${failure.status}` : ""}` });

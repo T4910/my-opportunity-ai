@@ -14,6 +14,10 @@ crons.daily("discovery", { hourUTC: 5, minuteUTC: 0 }, internal.discoveryWorker.
 crons.interval("close stale runs", { minutes: 5 }, internal.runs.closeStale, {});
 crons.interval("close stale replies", { minutes: 5 }, internal.chat.closeStaleReplies, {});
 
+// Retries failed research, intake, preparation and linked pages when they are due (failures.ts).
+crons.interval("retry failures", { minutes: 10 }, internal.failures.retryDue, {});
+
+crons.daily("prune error log", { hourUTC: 3, minuteUTC: 30 }, internal.failures.prune, {});
 crons.daily("prune sessions", { hourUTC: 3, minuteUTC: 15 }, internal.auth.pruneExpired, {});
 crons.daily("prune telegram updates", { hourUTC: 3, minuteUTC: 20 }, internal.telegram.pruneUpdates, { keep: 500 });
 crons.weekly("prune reminder log", { dayOfWeek: "sunday", hourUTC: 3, minuteUTC: 25 }, internal.reminders.pruneLog, {});

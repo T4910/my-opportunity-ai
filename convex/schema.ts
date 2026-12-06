@@ -82,6 +82,32 @@ export const intake = v.object({
   receivedAt: v.optional(v.number()),
 });
 
+/** One opportunity read from a message (model/schemas.ts `Candidate`). */
+export const candidate = v.object({
+  title: v.string(),
+  organization: v.string(),
+  kind: opportunityKind,
+  urls: v.array(v.string()),
+  applyEmail: v.union(v.string(), v.null()),
+  deadlineText: v.string(),
+  deadlineIso: v.union(v.string(), v.null()),
+  notes: v.string(),
+});
+
+export const failureTask = v.union(
+  v.literal("research"),
+  v.literal("intake"),
+  v.literal("prepare"),
+  v.literal("readSource"),
+);
+export const failureStatus = v.union(
+  v.literal("waiting"),
+  v.literal("retrying"),
+  v.literal("resolved"),
+  v.literal("gaveUp"),
+  v.literal("dismissed"),
+);
+
 export const documentKind = v.union(
   v.literal("cv"),
   v.literal("transcript"),
@@ -342,6 +368,43 @@ export default defineSchema({
   })
     .index("by_status", ["status"])
     .index("by_kind_status", ["kind", "status"]),
+
+  // ---- failures ---------------------------------------------------------
+  /** Failed work that is retried on a schedule (model/failures.ts) or by hand. */
+  failures: defineTable({
+    task: failureTask,
+    label: v.string(),
+    opportunityId: v.union(v.id("opportunities"), v.null()),
+    runId: v.union(v.id("runs"), v.null()),
+    sourceId: v.union(v.id("linkedSources"), v.null()),
+    /** What research needs to run again for a candidate saved unscored. */
+    research: v.union(v.object({ candidate, intake }), v.null()),
+    /** Where to say how a retry went; null for work started from the web. */
+    telegramChatId: v.union(v.number(), v.null()),
+    status: failureStatus,
+    error: v.string(),
+    attempts: v.array(v.object({ key: v.string(), outcome: v.string() })),
+    tries: v.number(),
+    nextRetryAt: v.union(v.number(), v.null()),
+    lastTriedAt: v.number(),
+    resolvedAt: v.union(v.number(), v.null()),
+  })
+    .index("by_status_next", ["status", "nextRetryAt"])
+    .index("by_opportunity", ["opportunityId"])
+    .index("by_run", ["runId"])
+    .index("by_source", ["sourceId"]),
+
+  /** Every failed provider call and failed task, kept 14 days for debugging. */
+  errorLog: defineTable({
+    /** "llm:gemini:gemini-3.5-flash", "search:tavily", "task:research"… */
+    scope: v.string(),
+    /** What was being done, e.g. "research model" or the failure's label. */
+    label: v.string(),
+    /** rateLimit, dailyQuota, tooLarge…, "rejected", or a failure status for tasks. */
+    kind: v.string(),
+    status: v.union(v.number(), v.null()),
+    message: v.string(),
+  }),
 
   telegramUpdates: defineTable({
     updateId: v.number(),

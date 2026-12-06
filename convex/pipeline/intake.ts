@@ -33,8 +33,13 @@ export class IntakeRepo extends Context.Service<
   IntakeRepo,
   {
     profileContext(): Effect.Effect<{ compiled: string; tracks: ReadonlyArray<string> }, StoreError>;
-    /** Inserts, or updates the row with the same official URL or dedupe key, atomically. */
-    save(draft: OpportunityDraft): Effect.Effect<Id<"opportunities">, StoreError>;
+    /**
+     * Inserts, or updates the row with the same official URL or dedupe key,
+     * atomically. With `targetId` (a retry), updates that row.
+     */
+    save(draft: OpportunityDraft, targetId?: Id<"opportunities">): Effect.Effect<Id<"opportunities">, StoreError>;
+    /** Notes research that failed for a candidate saved unscored, so it is retried later. */
+    recordResearchFailure(failure: ResearchFailure): Effect.Effect<void, StoreError>;
   }
 >()("opportunitist/pipeline/IntakeRepo") {
   // Return types are spelled out to avoid a circular inference through `internal`.
@@ -48,8 +53,17 @@ export class IntakeRepo extends Context.Service<
           call<{ compiled: string; tracks: Array<string> }>("profileContext", () =>
             ctx.runQuery(internal.vault.profileContext, {}),
           ),
-        save: (draft) =>
-          call<Id<"opportunities">>("save", () => ctx.runMutation(internal.opportunities.saveFromPipeline, { draft })),
+        save: (draft, targetId) =>
+          call<Id<"opportunities">>("save", () =>
+            ctx.runMutation(internal.opportunities.saveFromPipeline, { draft, targetId }),
+          ),
+        recordResearchFailure: (failure) =>
+          call<unknown>("recordResearchFailure", () =>
+            ctx.runMutation(internal.failures.recordResearch, {
+              ...failure,
+              candidate: { ...failure.candidate, urls: [...failure.candidate.urls] },
+            }),
+          ).pipe(Effect.asVoid),
       }),
     );
   }
@@ -60,7 +74,26 @@ export type IntakeInput = {
   image: { base64: string; mimeType: string } | null;
   source: OpportunityDraft["intake"]["source"];
   imageStorageId: Id<"_storage"> | null;
+  /** Where a later retry reports back; null when the work came from the web or discovery. */
+  telegramChatId?: number | null;
 };
+
+export type ResearchFailure = {
+  opportunityId: Id<"opportunities">;
+  candidate: Candidate;
+  intake: OpportunityDraft["intake"];
+  telegramChatId: number | null;
+  error: string;
+  attempts: Array<{ key: string; outcome: string }>;
+};
+
+/** The providers a chain tried, when the error says (ChainExhausted does). */
+export function attemptsOf(error: unknown): Array<{ key: string; outcome: string }> {
+  const attempts = typeof error === "object" && error !== null ? (error as { attempts?: unknown }).attempts : null;
+  return Array.isArray(attempts)
+    ? attempts.map((a: { key: string; outcome: string }) => ({ key: a.key, outcome: a.outcome }))
+    : [];
+}
 
 export type IntakeResult = {
   cards: Array<OpportunityCard>;
@@ -179,7 +212,11 @@ const assess = Effect.fn("assess")(function* (
   return finalizeAssessment(output, yield* Clock.currentTimeMillis);
 });
 
-const processCandidate = Effect.fn("processCandidate")(function* (candidate: Candidate, input: IntakeInput) {
+const processCandidate = Effect.fn("processCandidate")(function* (
+  candidate: Candidate,
+  input: IntakeInput,
+  targetId?: Id<"opportunities">,
+) {
   const repo = yield* IntakeRepo;
   const now = yield* Clock.currentTimeMillis;
   const { report, pages } = yield* researchCandidate(candidate, input.text);
@@ -227,9 +264,16 @@ const processCandidate = Effect.fn("processCandidate")(function* (candidate: Can
     },
     statusChangedAt: now,
   };
-  const id = yield* repo.save(draft);
+  const id = yield* repo.save(draft, targetId);
   return toCard(id, draft);
 });
+
+/**
+ * Researches one candidate again for an opportunity saved unscored (a retry),
+ * updating that opportunity. Fails as research does; nothing is saved then.
+ */
+export const researchAgain = (candidate: Candidate, input: IntakeInput, opportunityId: Id<"opportunities">) =>
+  processCandidate(candidate, input, opportunityId);
 
 /** Saved without research when research fails, so nothing the user sent is lost. */
 const saveUnresearched = Effect.fn("saveUnresearched")(function* (candidate: Candidate, input: IntakeInput) {
@@ -277,7 +321,7 @@ function toCard(id: Id<"opportunities">, draft: OpportunityDraft): OpportunityCa
     organization: draft.organization,
     score: draft.assessment?.score ?? null,
     verdict: draft.assessment?.verdict ?? null,
-    reasons: draft.assessment?.reasons ?? ["Research failed; open the app to retry."],
+    reasons: draft.assessment?.reasons ?? ["Research failed; I'll retry it automatically (or send /retry)."],
     deadline: draft.deadline,
     deadlineVerified: draft.deadlineVerified,
     deadlineText: draft.deadlineText,
@@ -343,7 +387,23 @@ export const researchCandidates = Effect.fn("researchCandidates")(function* (
           Effect.gen(function* () {
             failures.push(`${candidate.title}: ${error.message}`);
             yield* Effect.logWarning(`research failed for ${candidate.title}: ${error.message}`);
-            return yield* saveUnresearched(candidate, input);
+            const card = yield* saveUnresearched(candidate, input);
+            const repo = yield* IntakeRepo;
+            yield* repo
+              .recordResearchFailure({
+                opportunityId: card.id as Id<"opportunities">,
+                candidate,
+                intake: {
+                  source: input.source,
+                  text: truncate(input.text, 8_000),
+                  imageStorageId: input.imageStorageId,
+                },
+                telegramChatId: input.telegramChatId ?? null,
+                error: error.message,
+                attempts: attemptsOf(error),
+              })
+              .pipe(Effect.catch((e) => Effect.logError(`could not record research failure: ${e.message}`)));
+            return card;
           }),
         ),
       ),

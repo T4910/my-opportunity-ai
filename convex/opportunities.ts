@@ -13,6 +13,7 @@ import {
   reportField,
 } from "./schema";
 import { canonicalUrl } from "./model/text";
+import { resolveFailure } from "./failures";
 
 /** What the pipeline produces for one opportunity. */
 export const opportunityDraft = v.object({
@@ -79,11 +80,15 @@ function withIntake(existing: Doc<"opportunities">, incoming: Intake) {
  * saving the same opportunity at once cannot create two rows.
  */
 export const saveFromPipeline = internalMutation({
-  args: { draft: opportunityDraft },
-  handler: async (ctx, { draft }): Promise<Id<"opportunities">> => {
+  /** `targetId`: a retry of research for that opportunity, which it updates. */
+  args: { draft: opportunityDraft, targetId: v.optional(v.id("opportunities")) },
+  handler: async (ctx, { draft, targetId }): Promise<Id<"opportunities">> => {
     const officialUrl = draft.officialUrl ? canonicalUrl(draft.officialUrl) : null;
     const status: Doc<"opportunities">["status"] = draft.assessment ? "assessed" : "captured";
-    const existing = await findExisting(ctx, officialUrl, draft.dedupeKey);
+    const existing =
+      (targetId ? await ctx.db.get(targetId) : null) ?? (await findExisting(ctx, officialUrl, draft.dedupeKey));
+    // Scored now, so research no longer needs retrying.
+    if (existing && draft.assessment) await resolveFailure(ctx, "research", { opportunityId: existing._id });
     if (existing) {
       const existingId = existing._id;
       if (!draft.assessment && existing.assessment) {

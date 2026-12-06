@@ -1,6 +1,7 @@
 import { ConvexError, v } from "convex/values";
 import { internalMutation, internalQuery } from "./_generated/server";
 import { ownerMutation, ownerQuery } from "./lib/owner";
+import { logError } from "./failures";
 import { optionalEnv } from "./lib/env";
 import {
   DEFAULT_CHAINS,
@@ -11,6 +12,7 @@ import {
   cleanChain,
   llmKey,
   monthKey,
+  withRecommendedFallbacks,
 } from "./model/providers";
 import { llmTask, providerName } from "./schema";
 
@@ -53,9 +55,23 @@ export const setCooldown = internalMutation({
 });
 
 export const recordUsage = internalMutation({
-  args: { key: v.string(), ok: v.boolean(), error: v.union(v.string(), v.null()) },
-  handler: async (ctx, { key, ok, error }) => {
+  args: {
+    key: v.string(),
+    ok: v.boolean(),
+    error: v.union(v.string(), v.null()),
+    /** For the error log: what the call was for and how it failed. */
+    detail: v.optional(v.object({ label: v.string(), kind: v.string(), status: v.union(v.number(), v.null()) })),
+  },
+  handler: async (ctx, { key, ok, error, detail }) => {
     const now = Date.now();
+    if (!ok)
+      await logError(ctx, {
+        scope: key,
+        label: detail?.label ?? "",
+        kind: detail?.kind ?? "failed",
+        status: detail?.status ?? null,
+        message: error ?? "",
+      });
     const month = monthKey(now);
     const row = await ctx.db
       .query("usage")
@@ -143,6 +159,24 @@ export const saveChain = ownerMutation({
       .unique();
     if (row) await ctx.db.patch(row._id, { entries: result.entries });
     else await ctx.db.insert("providerChains", { task, entries: result.entries });
+  },
+});
+
+/**
+ * One-off: in chains the user saved, drops retired models and appends the
+ * recommended OpenRouter fallbacks. Returns what changed.
+ */
+export const applyRecommendedFallbacks = internalMutation({
+  args: {},
+  handler: async (ctx) => {
+    const changed: Array<{ task: string; entries: Array<string> }> = [];
+    for (const row of await ctx.db.query("providerChains").collect()) {
+      const entries = withRecommendedFallbacks(row.task, row.entries);
+      if (entries.map(llmKey).join() === row.entries.map(llmKey).join()) continue;
+      await ctx.db.patch(row._id, { entries });
+      changed.push({ task: row.task, entries: entries.map(llmKey) });
+    }
+    return changed;
   },
 });
 

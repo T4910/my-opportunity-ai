@@ -30,7 +30,7 @@ export type TgUpdate = {
 };
 
 export type Command =
-  | { name: "start" | "help" | "due" | "list" | "providers" | "compact" | "memory" | "new" }
+  | { name: "start" | "help" | "due" | "list" | "providers" | "compact" | "memory" | "new" | "retry" | "errors" }
   /** `/chat <text>` forces the general chat, e.g. for a long message that looks like a post. */
   | { name: "chat"; text: string }
   | { name: "skip" | "applied"; id: string };
@@ -44,9 +44,23 @@ export type Inbound =
 
 export type CallbackAction =
   | { kind: "skip" | "applied" | "draft"; opportunityId: string }
-  | { kind: "memory"; suggestionId: string; accept: boolean };
+  | { kind: "memory"; suggestionId: string; accept: boolean }
+  /** Retry one failure, or every waiting one (`failureId` null). */
+  | { kind: "retry"; failureId: string | null };
 
-const COMMANDS = new Set(["start", "help", "due", "list", "providers", "compact", "memory", "chat", "new"]);
+const COMMANDS = new Set([
+  "start",
+  "help",
+  "due",
+  "list",
+  "providers",
+  "compact",
+  "memory",
+  "chat",
+  "new",
+  "retry",
+  "errors",
+]);
 
 export function parseCommand(text: string): Command | null {
   const match = /^\/([a-z]+)(?:@\w+)?(?:\s+(.*))?$/is.exec(text.trim());
@@ -63,6 +77,7 @@ export function parseCallback(data: string): CallbackAction | null {
   const [kind, id, extra] = data.split(":");
   if (!id) return null;
   if (kind === "skip" || kind === "applied" || kind === "draft") return { kind, opportunityId: id };
+  if (kind === "rt") return { kind: "retry", failureId: id === "all" ? null : id };
   if (kind === "mem" && (extra === "y" || extra === "n"))
     return { kind: "memory", suggestionId: id, accept: extra === "y" };
   return null;
@@ -307,4 +322,56 @@ export const HELP_TEXT = [
   "/chat &lt;text&gt; — send to the chat even if it looks like a post",
   "/new — start a new chat thread · /compact — summarise this thread",
   "/memory — pending things I'd remember about you",
+  "/retry — what failed and when I'll try again, with retry buttons",
+  "/errors — the latest errors, for debugging",
 ].join("\n");
+
+export type FailureRow = {
+  _id: string;
+  label: string;
+  status: string;
+  tries: number;
+  nextRetryAt: number | null;
+  error: string;
+};
+
+/** "in 25 min", "in 3 h", "now". */
+export function untilLabel(at: number, now: number): string {
+  const minutes = Math.round((at - now) / 60_000);
+  if (minutes <= 0) return "now";
+  if (minutes < 90) return `in ${minutes} min`;
+  return `in ${Math.round(minutes / 60)} h`;
+}
+
+const MAX_RETRY_BUTTONS = 8;
+
+export function formatFailures(rows: ReadonlyArray<FailureRow>, now: number): OutgoingMessage {
+  if (rows.length === 0) return { text: "✅ Nothing failed. Nothing is waiting to be retried.", buttons: [] };
+  const lines = rows.slice(0, 15).map((f, i) => {
+    const when =
+      f.status === "retrying"
+        ? "retrying now"
+        : f.status === "gaveUp"
+          ? `gave up after ${f.tries} tries`
+          : `try ${f.tries + 1} ${untilLabel(f.nextRetryAt ?? now, now)}`;
+    return `${i + 1}. <b>${escapeHtml(truncate(f.label, 90))}</b>\n   ${when} — ${escapeHtml(truncate(f.error, 140))}`;
+  });
+  const more = rows.length > 15 ? `\n…and ${rows.length - 15} more on the Failures page.` : "";
+  const buttons = rows
+    .filter((f) => f.status !== "retrying")
+    .slice(0, MAX_RETRY_BUTTONS)
+    .map((f) => [{ text: `🔁 ${truncate(f.label, 40)}`, callback_data: `rt:${f._id}` }]);
+  if (buttons.length > 1) buttons.push([{ text: "🔁 Retry all", callback_data: "rt:all" }]);
+  return { text: `<b>Failed work</b> (${rows.length})\n${lines.join("\n")}${more}`, buttons };
+}
+
+export function formatErrorLog(
+  rows: ReadonlyArray<{ _creationTime: number; scope: string; kind: string; status: number | null; message: string }>,
+): OutgoingMessage {
+  if (rows.length === 0) return { text: "No errors in the last 14 days.", buttons: [] };
+  const lines = rows.map(
+    (r) =>
+      `<code>${new Date(r._creationTime).toISOString().slice(5, 16).replace("T", " ")}</code> <code>${escapeHtml(r.scope)}</code> ${escapeHtml(r.kind)}${r.status ? ` ${r.status}` : ""}\n   ${escapeHtml(truncate(r.message.replace(/\s+/g, " "), 160))}`,
+  );
+  return { text: `<b>Latest errors</b> (UTC)\n${lines.join("\n")}\n\nFull details: Settings → Failures.`, buttons: [] };
+}

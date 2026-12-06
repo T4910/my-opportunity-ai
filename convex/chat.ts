@@ -13,6 +13,7 @@ import { compileProfile, emptyProfile } from "./model/profile";
 import { formatDate } from "./model/telegram";
 import type { ChatContext } from "./pipeline/chat";
 import { loadProfile } from "./vault";
+import { logError } from "./failures";
 
 const MAX_MESSAGE_CHARS = 8_000;
 const TITLE_CHARS = 60;
@@ -99,6 +100,8 @@ export const finishReply = internalMutation({
     if (!message) return null;
     await ctx.db.patch(messageId, { ...reply, pending: false });
     await ctx.db.patch(message.threadId, { updatedAt: Date.now() });
+    if (reply.error)
+      await logError(ctx, { scope: "task:chat", label: "chat reply", kind: "failed", message: reply.error });
     return null;
   },
 });
@@ -114,6 +117,8 @@ export const closeStaleReplies = internalMutation({
       .collect();
     const stale = pending.filter((m) => now - m._creationTime >= STALE_REPLY_MS);
     for (const m of stale) await ctx.db.patch(m._id, { pending: false, error: STALE_REPLY_ERROR });
+    if (stale.length)
+      await logError(ctx, { scope: "task:chat", label: "chat reply", kind: "stopped", message: STALE_REPLY_ERROR });
     return stale.length;
   },
 });

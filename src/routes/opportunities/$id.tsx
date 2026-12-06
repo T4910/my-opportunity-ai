@@ -64,6 +64,50 @@ function Origins({ origins }: { origins: ReadonlyArray<Origin> }) {
   );
 }
 
+/** Why an opportunity isn't scored, when research is retried next, and a button to retry now. */
+function ResearchRetry({ id }: { id: Id<"opportunities"> }) {
+  const failure = useOwnerQuery(api.failures.forOpportunity, { id });
+  const retry = useOwnerMutation(api.failures.retryNow);
+  const [error, setError] = useState<string | null>(null);
+  if (failure === undefined) return null;
+  if (failure === null) {
+    return (
+      <p className="text-sm text-muted-foreground">
+        Not scored yet — research failed. Send it to the bot again to retry.
+      </p>
+    );
+  }
+  const when =
+    failure.status === "retrying"
+      ? "Retrying now…"
+      : failure.status === "gaveUp"
+        ? `Gave up after ${failure.tries} tries.`
+        : failure.nextRetryAt
+          ? `I'll retry automatically around ${new Date(failure.nextRetryAt).toLocaleTimeString("en-GB", { hour: "2-digit", minute: "2-digit", timeZone: "Africa/Lagos" })}.`
+          : "";
+  return (
+    <div className="space-y-2">
+      <p className="text-sm text-muted-foreground">
+        Not scored yet — research failed ({failure.tries} {failure.tries === 1 ? "try" : "tries"}). {when}
+      </p>
+      <details>
+        <summary className="meta cursor-pointer">why it failed</summary>
+        <pre className="mt-1 whitespace-pre-wrap break-words font-mono text-xs">{failure.error}</pre>
+      </details>
+      {failure.status !== "retrying" && (
+        <Button
+          size="sm"
+          variant="outline"
+          onClick={() => void retry({ id: failure._id }).catch((e) => setError(errorMessage(e)))}
+        >
+          Retry research now
+        </Button>
+      )}
+      {error && <p className="meta text-bad">{error}</p>}
+    </div>
+  );
+}
+
 function StatusControl({ opportunity }: { opportunity: Opportunity }) {
   const setStatus = useOwnerMutation(api.opportunities.setStatus);
   const [error, setError] = useState<string | null>(null);
@@ -225,9 +269,7 @@ function OpportunityPage() {
         </Section>
       ) : (
         <Section title="Assessment">
-          <p className="text-sm text-muted-foreground">
-            Not scored yet — research failed. Send it to the bot again to retry.
-          </p>
+          <ResearchRetry id={o._id} />
         </Section>
       )}
 

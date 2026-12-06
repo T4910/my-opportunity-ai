@@ -10,7 +10,7 @@ import type { Doc, Id } from "../_generated/dataModel";
 import { formatRunResult, type OutgoingMessage } from "../model/telegram";
 import { escapeHtml, truncate } from "../model/text";
 import { Notifier } from "../services/Notifier";
-import { MAX_CANDIDATES, runIntake } from "./intake";
+import { MAX_CANDIDATES, attemptsOf, runIntake } from "./intake";
 
 /** Gemini accepts up to 20 MB inline; keep a margin for base64 and the prompt. */
 export const MAX_IMAGE_BYTES = 15 * 1024 * 1024;
@@ -26,8 +26,15 @@ export type RunIo = {
     status: "done" | "failed";
     opportunityIds: Array<Id<"opportunities">>;
     error: string | null;
+    /** Providers tried, when a model chain ran out. */
+    attempts?: Array<{ key: string; outcome: string }>;
+    /** True when trying again can't help (e.g. the image is too large), so it isn't retried. */
+    permanent?: boolean;
   }): Effect.Effect<void, Error>;
 };
+
+/** Button that retries everything waiting (see failures.ts). */
+export const RETRY_BUTTONS: OutgoingMessage["buttons"] = [[{ text: "🔁 Retry now", callback_data: "rt:all" }]];
 
 export const STARTED_MESSAGE: OutgoingMessage = {
   text: "⏳ Got it — researching. I'll message you when it's done.",
@@ -56,7 +63,13 @@ export const processIntakeRun = Effect.fn("processIntakeRun")(function* (run: Do
       if ((image.base64.length * 3) / 4 > MAX_IMAGE_BYTES) return yield* Effect.fail(new Error(TOO_LARGE));
     }
 
-    const result = yield* runIntake({ text: run.input.text, image, source: run.source, imageStorageId });
+    const result = yield* runIntake({
+      text: run.input.text,
+      image,
+      source: run.source,
+      imageStorageId,
+      telegramChatId: chatId,
+    });
     yield* io.finish({
       status: "done",
       opportunityIds: result.cards.map((c) => c.id as Id<"opportunities">),
@@ -67,8 +80,8 @@ export const processIntakeRun = Effect.fn("processIntakeRun")(function* (run: Do
     for (const message of formatRunResult(result.cards, io.siteUrl, now)) yield* notify(message);
     if (result.failures.length) {
       yield* notify({
-        text: `⚠️ Research failed for ${result.failures.length} item(s); they were saved unscored:\n${escapeHtml(truncate(result.failures.join("\n"), 800))}`,
-        buttons: [],
+        text: `⚠️ Research failed for ${result.failures.length} item(s); they were saved unscored and I'll retry them automatically:\n${escapeHtml(truncate(result.failures.join("\n"), 800))}`,
+        buttons: RETRY_BUTTONS,
       });
     }
     if (result.skipped.length) {
@@ -87,10 +100,18 @@ export const processIntakeRun = Effect.fn("processIntakeRun")(function* (run: Do
       Effect.gen(function* () {
         const error = Cause.squash(cause);
         const reason = error instanceof Error && error.message ? error.message : Cause.pretty(cause);
+        const permanent = reason === TOO_LARGE;
         yield* io
-          .finish({ status: "failed", opportunityIds: [], error: reason })
+          .finish({ status: "failed", opportunityIds: [], error: reason, attempts: attemptsOf(error), permanent })
           .pipe(Effect.catch((e) => Effect.logError(`could not mark run failed: ${e.message}`)));
-        yield* notify({ text: `❌ Failed: ${escapeHtml(truncate(reason, 600))}`, buttons: [] });
+        yield* notify(
+          permanent
+            ? { text: `❌ Failed: ${escapeHtml(reason)}`, buttons: [] }
+            : {
+                text: `❌ Failed: ${escapeHtml(truncate(reason, 600))}\nI'll try again automatically; /retry shows what's waiting.`,
+                buttons: RETRY_BUTTONS,
+              },
+        );
         return null;
       }),
     ),

@@ -11,6 +11,8 @@ import { internal } from "./_generated/api";
 import {
   HELP_TEXT,
   deadlineLabel,
+  formatErrorLog,
+  formatFailures,
   formatMemorySuggestion,
   parseUpdate,
   type Command,
@@ -77,6 +79,14 @@ const handleCommand = (ctx: ActionCtx, chatId: number, command: Command) =>
               .join("\n")}`
           : "All providers are available.";
         return yield* notifier.send(chatId, { text, buttons: [] });
+      }
+      case "retry": {
+        const rows = yield* call(() => ctx.runQuery(internal.failures.openList, {}));
+        return yield* notifier.send(chatId, formatFailures(rows, now));
+      }
+      case "errors": {
+        const rows = yield* call(() => ctx.runQuery(internal.failures.logTail, { limit: 10 }));
+        return yield* notifier.send(chatId, formatErrorLog(rows));
       }
       case "skip":
       case "applied": {
@@ -155,6 +165,15 @@ export const handleUpdate = internalAction({
                 }),
               );
               return yield* notifier.answerCallback(inbound.callbackId, outcome);
+            }
+            if (action.kind === "retry") {
+              const started = yield* call(() =>
+                ctx.runMutation(internal.failures.retryFromTelegram, { id: action.failureId }),
+              );
+              return yield* notifier.answerCallback(
+                inbound.callbackId,
+                started ? `🔁 Retrying ${started} item${started === 1 ? "" : "s"}…` : "Nothing left to retry.",
+              );
             }
             const id = yield* call(() => ctx.runQuery(internal.opportunities.resolveId, { id: action.opportunityId }));
             if (!id) return yield* notifier.answerCallback(inbound.callbackId, "That opportunity no longer exists.");

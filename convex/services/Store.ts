@@ -17,7 +17,12 @@ export class Store extends Context.Service<
     chain(task: LlmTask): Effect.Effect<ReadonlyArray<ChainEntry>, StoreError>;
     activeCooldowns(keys: ReadonlyArray<string>, now: number): Effect.Effect<ReadonlySet<string>, StoreError>;
     setCooldown(key: string, until: number, reason: string): Effect.Effect<void, StoreError>;
-    recordUsage(key: string, ok: boolean, error: string | null): Effect.Effect<void, StoreError>;
+    recordUsage(
+      key: string,
+      ok: boolean,
+      error: string | null,
+      detail?: { label: string; kind: string; status: number | null },
+    ): Effect.Effect<void, StoreError>;
     cachedPage(url: string, maxAgeMs: number, now: number): Effect.Effect<Option.Option<CachedPage>, StoreError>;
     cachePage(page: CachedPage): Effect.Effect<void, StoreError>;
   }
@@ -38,8 +43,8 @@ export class Store extends Context.Service<
           ).pipe(Effect.map((active) => new Set(active))),
         setCooldown: (key, until, reason) =>
           call<null>("setCooldown", () => ctx.runMutation(internal.providers.setCooldown, { key, until, reason })),
-        recordUsage: (key, ok, error) =>
-          call<null>("recordUsage", () => ctx.runMutation(internal.providers.recordUsage, { key, ok, error })),
+        recordUsage: (key, ok, error, detail) =>
+          call<null>("recordUsage", () => ctx.runMutation(internal.providers.recordUsage, { key, ok, error, detail })),
         cachedPage: (url, maxAgeMs, now) =>
           call<CachedPage | null>("cachedPage", () =>
             ctx.runQuery(internal.pageCache.get, { url, minFetchedAt: now - maxAgeMs }),
