@@ -16,7 +16,7 @@ import { chooseAttachments, chooseCv, type DocRef } from "../model/apply";
 import { buildPrefillUrl, isGoogleFormUrl, parseGoogleForm, type FormQuestion } from "../model/googleForms";
 import type { MimeAttachment } from "../model/mime";
 import { PLACEHOLDER_HELP, fillPlaceholders, redactSensitive } from "../model/placeholders";
-import { DRAFT_EMAIL_SYSTEM, FORM_SYSTEM, REWRITE_SYSTEM, SHEET_SYSTEM } from "../model/prompts";
+import { COVER_LETTER_GUIDE, DRAFT_EMAIL_SYSTEM, FORM_SYSTEM, REWRITE_SYSTEM, SHEET_SYSTEM } from "../model/prompts";
 import { ApplySheetOutput, EmailDraft, FormAnswers } from "../model/schemas";
 import { truncate } from "../model/text";
 import { DEFAULT_WORD_LIMIT, WRITING_RULES, autoFix, checkSlop } from "../model/unslop";
@@ -54,6 +54,8 @@ export type ApplyContext = {
   profile: string;
   styleTraits: ReadonlyArray<string>;
   samples: ReadonlyArray<string>;
+  /** The owner's cover letter for this kind of opportunity, read from their upload (model/apply.ts chooseCoverLetter). */
+  coverLetter: { title: string; text: string } | null;
   documents: ReadonlyArray<DocRef>;
   /** Sensitive values by placeholder name. Never put these in a prompt. */
   placeholders: Record<string, string>;
@@ -138,6 +140,8 @@ function opportunityBlock(o: ApplyOpportunity): string {
     .join("\n");
 }
 
+const COVER_LETTER_CHARS = 6_000;
+
 function applicantBlocks(c: ApplyContext): string {
   // Samples come from the vault and might quote contact details; redact them.
   const samples = c.samples
@@ -150,6 +154,9 @@ function applicantBlocks(c: ApplyContext): string {
     `<profile>\n${redactSensitive(c.profile, c.placeholders)}\n</profile>`,
     c.styleTraits.length ? `<voice>\n${c.styleTraits.map((t) => `- ${t}`).join("\n")}\n</voice>` : null,
     samples ? `<writing_samples>\n${samples}\n</writing_samples>` : null,
+    c.coverLetter
+      ? `${COVER_LETTER_GUIDE}\n<base_cover_letter title="${c.coverLetter.title.replace(/"/g, "'")}">\n${redactSensitive(truncate(c.coverLetter.text, COVER_LETTER_CHARS), c.placeholders)}\n</base_cover_letter>`
+      : null,
   ]
     .filter(Boolean)
     .join("\n\n");

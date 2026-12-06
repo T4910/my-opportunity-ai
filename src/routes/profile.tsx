@@ -19,12 +19,54 @@ const DOC_KINDS: ReadonlyArray<DocKind> = [
   "transcript",
   "degree",
   "certificate",
+  "coverLetter",
   "referenceLetter",
   "project",
   "paper",
   "nysc",
   "other",
 ];
+const DOC_LABELS: Partial<Record<DocKind, string>> = {
+  cv: "CV",
+  coverLetter: "cover letter",
+  referenceLetter: "reference letter",
+  nysc: "NYSC",
+};
+const docLabel = (k: DocKind) => DOC_LABELS[k] ?? k;
+const tracked = (k: DocKind) => k === "cv" || k === "coverLetter";
+
+/**
+ * A CV's track (frontend, research…), or the kind of opportunity a cover
+ * letter is for; drafting picks the matching one.
+ */
+function TrackField({ kind, value, onChange }: { kind: DocKind; value: string; onChange: (v: string) => void }) {
+  if (kind === "coverLetter")
+    return (
+      <select
+        aria-label="Cover letter is for"
+        className="h-9 rounded-sm border bg-background px-2 text-sm"
+        value={value}
+        onChange={(e) => onChange(e.target.value)}
+      >
+        <option value="">for any kind</option>
+        {OPPORTUNITY_KINDS.map((k) => (
+          <option key={k} value={k}>
+            for {k === "phd" ? "PhD" : k}
+          </option>
+        ))}
+      </select>
+    );
+  return (
+    <Input
+      aria-label="CV track"
+      placeholder="CV track"
+      disabled={kind !== "cv"}
+      value={value}
+      onChange={(e) => onChange(e.target.value)}
+    />
+  );
+}
+
 const OPPORTUNITY_KINDS = [
   "job",
   "internship",
@@ -327,7 +369,7 @@ function DocumentForm({ doc, onDone }: { doc: DocumentFields; onDone: () => void
       className="grid gap-2 sm:grid-cols-[8rem_1fr_8rem]"
       onSubmit={(e) => {
         e.preventDefault();
-        void update({ id: doc._id, kind, title, track: kind === "cv" ? track : null, summary })
+        void update({ id: doc._id, kind, title, track: tracked(kind) ? track : null, summary })
           .then(onDone)
           .catch((err) => setError(errorMessage(err)));
       }}
@@ -340,18 +382,12 @@ function DocumentForm({ doc, onDone }: { doc: DocumentFields; onDone: () => void
       >
         {DOC_KINDS.map((k) => (
           <option key={k} value={k}>
-            {k}
+            {docLabel(k)}
           </option>
         ))}
       </select>
       <Input aria-label="Title" placeholder="Title" value={title} onChange={(e) => setTitle(e.target.value)} />
-      <Input
-        aria-label="CV track"
-        placeholder="CV track"
-        disabled={kind !== "cv"}
-        value={track}
-        onChange={(e) => setTrack(e.target.value)}
-      />
+      <TrackField kind={kind} value={track} onChange={setTrack} />
       <Textarea
         aria-label="Summary"
         className="sm:col-span-3"
@@ -380,6 +416,7 @@ function Documents() {
   const generateUploadUrl = useOwnerMutation(api.vault.generateUploadUrl);
   const addDocument = useOwnerMutation(api.vault.addDocument);
   const removeDocument = useOwnerMutation(api.vault.removeDocument);
+  const readAgain = useOwnerMutation(api.vault.readDocumentAgain);
   const [kind, setKind] = useState<DocKind>("cv");
   const [title, setTitle] = useState("");
   const [track, setTrack] = useState("");
@@ -399,7 +436,7 @@ function Documents() {
       });
       if (!response.ok) throw new Error("Upload failed");
       const { storageId } = (await response.json()) as { storageId: Id<"_storage"> };
-      await addDocument({ storageId, kind, title, track: kind === "cv" ? track : null, fileName: file.name });
+      await addDocument({ storageId, kind, title, track: tracked(kind) ? track : null, fileName: file.name });
       setFile(null);
       setTitle("");
       setTrack("");
@@ -419,17 +456,12 @@ function Documents() {
         >
           {DOC_KINDS.map((k) => (
             <option key={k} value={k}>
-              {k}
+              {docLabel(k)}
             </option>
           ))}
         </select>
         <Input placeholder="Title" value={title} onChange={(e) => setTitle(e.target.value)} />
-        <Input
-          placeholder="CV track"
-          disabled={kind !== "cv"}
-          value={track}
-          onChange={(e) => setTrack(e.target.value)}
-        />
+        <TrackField kind={kind} value={track} onChange={setTrack} />
         <div className="flex items-center gap-2">
           <label className="meta cursor-pointer whitespace-nowrap">
             <input type="file" className="sr-only" onChange={(e) => setFile(e.target.files?.[0] ?? null)} />
@@ -453,15 +485,25 @@ function Documents() {
           {docs.map((d) => (
             <Item
               key={d._id}
-              label={d.kind}
+              label={docLabel(d.kind)}
               title={
                 <a href={d.url ?? undefined} target="_blank" rel="noreferrer">
                   {d.title}
                 </a>
               }
-              meta={`${d.track ? `${d.track} · ` : ""}${Math.ceil(d.size / 1024)} KB`}
+              meta={`${d.kind === "coverLetter" ? `for ${d.track ?? "any kind"} · ${d.read ? "ready for drafting" : "not read yet"} · ` : d.track ? `${d.track} · ` : ""}${Math.ceil(d.size / 1024)} KB`}
               actions={
                 <>
+                  {d.kind === "coverLetter" && !d.read && (
+                    <button
+                      type="button"
+                      className="hover:text-foreground"
+                      title="Read the letter again so drafting can use it"
+                      onClick={() => void readAgain({ id: d._id })}
+                    >
+                      read again
+                    </button>
+                  )}
                   <button type="button" className="hover:text-foreground" onClick={() => setEditing(d._id)}>
                     edit
                   </button>

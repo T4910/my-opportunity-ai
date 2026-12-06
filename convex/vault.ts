@@ -7,7 +7,7 @@ import { canonicalUrl } from "./model/text";
 import { isSensitivePlaceholder, placeholderValues } from "./model/placeholders";
 import { mergeTraits } from "./pipeline/sources";
 import { documentKind, profileFields } from "./schema";
-import { recordFailure, resolveFailure } from "./failures";
+import { logError, recordFailure, resolveFailure } from "./failures";
 
 export async function loadProfile(ctx: Pick<QueryCtx, "db">): Promise<Profile> {
   const doc = await ctx.db.query("profile").first();
@@ -71,8 +71,8 @@ export const addDocument = ownerMutation({
       await ctx.storage.delete(args.storageId);
       throw new ConvexError({ code: "TOO_LARGE" as const, message: "Files must be 15 MB or smaller" });
     }
-    const track = args.kind === "cv" && args.track?.trim() ? args.track.trim().toLowerCase() : null;
-    return await ctx.db.insert("documents", {
+    const track = tracked(args.kind) && args.track?.trim() ? args.track.trim().toLowerCase() : null;
+    const id = await ctx.db.insert("documents", {
       storageId: args.storageId,
       kind: args.kind,
       title: args.title.trim() || args.fileName,
@@ -83,6 +83,38 @@ export const addDocument = ownerMutation({
       text: null,
       summary: null,
     });
+    if (args.kind === "coverLetter") await ctx.scheduler.runAfter(0, internal.documentWorker.read, { id });
+    return id;
+  },
+});
+
+/** CVs carry a track (frontend, research…); cover letters the kind of opportunity they're for. */
+const tracked = (kind: string) => kind === "cv" || kind === "coverLetter";
+
+export const documentForReading = internalQuery({
+  args: { id: v.id("documents") },
+  handler: async (ctx, { id }) => {
+    const d = await ctx.db.get(id);
+    return d ? { storageId: d.storageId, name: d.fileName, mimeType: d.mimeType } : null;
+  },
+});
+
+/** What was read from a cover letter, so drafting can build on it. */
+export const saveDocumentText = internalMutation({
+  args: { id: v.id("documents"), text: v.union(v.string(), v.null()), error: v.union(v.string(), v.null()) },
+  handler: async (ctx, { id, text, error }) => {
+    const d = await ctx.db.get(id);
+    if (!d) return;
+    await ctx.db.patch(id, { text });
+    if (error) await logError(ctx, { scope: "documents", label: `Read: ${d.title}`, kind: "read", message: error });
+  },
+});
+
+/** Reads a cover letter again (e.g. after a failed read). */
+export const readDocumentAgain = ownerMutation({
+  args: { id: v.id("documents") },
+  handler: async (ctx, { id }) => {
+    await ctx.scheduler.runAfter(0, internal.documentWorker.read, { id });
   },
 });
 
@@ -101,9 +133,11 @@ export const updateDocument = ownerMutation({
     await ctx.db.patch(id, {
       title: title.trim() || doc.title,
       kind,
-      track: kind === "cv" && track?.trim() ? track.trim().toLowerCase() : null,
+      track: tracked(kind) && track?.trim() ? track.trim().toLowerCase() : null,
       summary: summary?.trim() ? summary.trim() : null,
     });
+    if (kind === "coverLetter" && doc.text === null)
+      await ctx.scheduler.runAfter(0, internal.documentWorker.read, { id });
   },
 });
 
@@ -130,6 +164,7 @@ export const listDocuments = ownerQuery({
         fileName: d.fileName,
         size: d.size,
         summary: d.summary,
+        read: d.text !== null,
         url: await ctx.storage.getUrl(d.storageId),
       })),
     );

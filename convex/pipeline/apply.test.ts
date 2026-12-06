@@ -44,6 +44,10 @@ function context(applyMethod: ApplyContext["opportunity"]["applyMethod"]): Apply
     profile: "# Applicant profile\nName: Tobi Ade\nBSc Computer Science, First Class",
     styleTraits: ["short sentences"],
     samples: [`My phone is ${PHONE}. I write plainly and get to the point.`],
+    coverLetter: {
+      title: "Research cover letter",
+      text: `Dear Professor, I build computer vision tools. Reach me on ${PHONE}.`,
+    },
     documents: [
       { id: "cv1" as Id<"documents">, kind: "cv", title: "ML CV", track: "ml", fileName: "cv.pdf" },
       { id: "tr1" as Id<"documents">, kind: "transcript", title: "Transcript", track: null, fileName: "tr.pdf" },
@@ -117,6 +121,17 @@ describe("prepareApplication: email", () => {
     expect(sent).not.toContain(PASSPORT);
     expect(sent).toContain("{{phone}}");
     expect(repo.saved[0]?.draft?.attachmentIds).toEqual(["cv1", "tr1"]);
+  });
+
+  it("builds on the owner's cover letter for this kind of opportunity, redacted", async () => {
+    const { program, llm } = run(context({ type: "email", email: "lab@example.edu", url: null }), {
+      draft: [{ subject: "Research assistant application", body: CLEAN_BODY }],
+    });
+    await Effect.runPromise(program);
+    const sent = prompts(llm.calls);
+    expect(sent).toContain('<base_cover_letter title=\\"Research cover letter\\">');
+    expect(sent).toContain("I build computer vision tools.");
+    expect(sent).not.toContain(PHONE);
   });
 
   it("rewrites flagged text at most twice and keeps the remaining findings as flags", async () => {

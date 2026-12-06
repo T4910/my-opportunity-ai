@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vite-plus/test";
 import type { Id } from "../_generated/dataModel";
-import { chooseAttachments, chooseCv, type DocRef } from "./apply";
+import { chooseAttachments, chooseCoverLetter, chooseCv, type DocRef } from "./apply";
 import { buildPrefillUrl, isGoogleFormUrl, parseGoogleForm } from "./googleForms";
 import { buildMime, toBase64Url } from "./mime";
 import { fillPlaceholders, placeholderValues, redactSensitive } from "./placeholders";
@@ -276,5 +276,22 @@ describe("formatPrepared", () => {
       /\n\n<a href="https:\/\/opp\.example\/opportunities\/abc">\[Open\]<\/a> · <a href="https:\/\/opp\.example\/opportunities\/abc\?go=apply">\[Apply\]<\/a>$/,
     );
     expect(message.buttons).toEqual([]);
+  });
+});
+
+describe("chooseCoverLetter", () => {
+  const letters = [
+    { title: "Jobs", track: "job" },
+    { title: "Scholarships", track: "scholarship" },
+    { title: "General", track: null },
+  ];
+  it("uses the letter for this kind, then a close kind, then a general one", () => {
+    expect(chooseCoverLetter(letters, "job")?.title).toBe("Jobs");
+    expect(chooseCoverLetter(letters, "internship")?.title).toBe("Jobs");
+    expect(chooseCoverLetter(letters, "masters")?.title).toBe("Scholarships");
+    expect(chooseCoverLetter(letters, "conference")?.title).toBe("General");
+    // A job letter never stands in for a PhD.
+    expect(chooseCoverLetter([letters[0]!], "phd")).toBeNull();
+    expect(chooseCoverLetter([], "job")).toBeNull();
   });
 });

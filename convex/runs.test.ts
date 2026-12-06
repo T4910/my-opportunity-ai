@@ -61,3 +61,26 @@ describe("the next batch of a long post", () => {
     expect(scheduled.at(-1)!.scheduledTime - Date.now()).toBeGreaterThan(NEXT_BATCH_DELAY_MS - 5_000);
   });
 });
+
+describe("cover letters", () => {
+  it("are read after upload and saved for drafting", async () => {
+    const t = convexTest(schema, modules);
+    const storageId = await t.run((ctx) => ctx.storage.store(new Blob(["Dear team, …"], { type: "text/plain" })));
+    const id = await t.run((ctx) =>
+      ctx.db.insert("documents", {
+        storageId,
+        kind: "coverLetter",
+        title: "Scholarship letter",
+        track: "scholarship",
+        fileName: "letter.txt",
+        mimeType: "text/plain",
+        size: 12,
+        text: null,
+        summary: null,
+      }),
+    );
+    await t.action(internal.documentWorker.read, { id });
+    const doc = await t.run((ctx) => ctx.db.get(id));
+    expect(doc?.text).toBe("Dear team, …");
+  });
+});

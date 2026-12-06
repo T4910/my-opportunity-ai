@@ -15,6 +15,7 @@ import { formatDate } from "./model/telegram";
 import type { ChatContext } from "./pipeline/chat";
 import { loadProfile } from "./vault";
 import { logError } from "./failures";
+import { MAX_ATTACHMENTS, MAX_FILE_BYTES, READABLE_TYPES, fileKind } from "./model/files";
 
 const MAX_MESSAGE_CHARS = 8_000;
 const TITLE_CHARS = 60;
@@ -78,7 +79,19 @@ export const context = internalQuery({
         .collect()
     )
       .filter((m) => !m.pending && m.error === null)
-      .map((m) => ({ id: m._id, role: m.role, content: m.content, createdAt: m._creationTime }));
+      .map((m) => ({
+        id: m._id,
+        role: m.role,
+        content: m.content,
+        createdAt: m._creationTime,
+        attachments: (m.attachments ?? []).map((a) => ({
+          storageId: a.storageId,
+          name: a.name,
+          mimeType: a.mimeType,
+          text: a.text,
+          error: a.error,
+        })),
+      }));
     return {
       profile: compileProfile({ profile, documents, stories, sources }),
       stories: storiesText(stories),
@@ -216,13 +229,50 @@ async function createThread(ctx: MutationCtx, channel: Channel, firstMessage: st
   });
 }
 
+type NewAttachment = { storageId: Id<"_storage">; name: string };
+
+/** Checks uploaded files (size, readable type) and records them; rejected uploads are deleted. */
+async function acceptAttachments(ctx: MutationCtx, files: ReadonlyArray<NewAttachment>) {
+  if (files.length > MAX_ATTACHMENTS)
+    throw new ConvexError({ code: "INVALID" as const, message: `Attach up to ${MAX_ATTACHMENTS} files at a time` });
+  const accepted = [];
+  for (const f of files) {
+    const meta = await ctx.db.system.get(f.storageId);
+    if (!meta) throw new ConvexError({ code: "NOT_FOUND" as const, message: `Upload not found: ${f.name}` });
+    const mimeType = meta.contentType ?? "application/octet-stream";
+    const problem =
+      meta.size > MAX_FILE_BYTES
+        ? `${f.name} is over 15 MB`
+        : fileKind(mimeType) === null
+          ? `${f.name} can't be read; attach ${READABLE_TYPES}`
+          : null;
+    if (problem) throw new ConvexError({ code: "INVALID" as const, message: problem });
+    accepted.push({
+      storageId: f.storageId,
+      name: f.name.slice(0, 200),
+      mimeType,
+      size: meta.size,
+      text: null,
+      error: null,
+    });
+  }
+  return accepted;
+}
+
 /** Saves the user message and a pending reply, then schedules the worker. */
 async function enqueueMessage(
   ctx: MutationCtx,
-  input: { threadId: Id<"chatThreads"> | null; channel: Channel; text: string; telegramChatId: number | null },
+  input: {
+    threadId: Id<"chatThreads"> | null;
+    channel: Channel;
+    text: string;
+    telegramChatId: number | null;
+    attachments?: ReadonlyArray<NewAttachment>;
+  },
 ) {
   const text = input.text.trim().slice(0, MAX_MESSAGE_CHARS);
-  if (!text) throw new ConvexError({ code: "INVALID" as const, message: "Type a message" });
+  const files = input.attachments ?? [];
+  if (!text && files.length === 0) throw new ConvexError({ code: "INVALID" as const, message: "Type a message" });
   let threadId: Id<"chatThreads">;
   if (input.threadId) {
     const existingId = input.threadId;
@@ -242,9 +292,17 @@ async function enqueueMessage(
       await ctx.db.patch(last._id, { pending: false, error: STALE_REPLY_ERROR });
     }
   } else {
-    threadId = await createThread(ctx, input.channel, text);
+    threadId = await createThread(ctx, input.channel, text || files.map((f) => f.name).join(", "));
   }
-  await ctx.db.insert("chatMessages", { threadId, role: "user", content: text, pending: false, error: null });
+  const attachments = await acceptAttachments(ctx, files);
+  await ctx.db.insert("chatMessages", {
+    threadId,
+    role: "user",
+    content: text,
+    pending: false,
+    error: null,
+    ...(attachments.length ? { attachments } : {}),
+  });
   const messageId = await ctx.db.insert("chatMessages", {
     threadId,
     role: "assistant",
@@ -262,9 +320,30 @@ async function enqueueMessage(
 }
 
 export const send = ownerMutation({
-  args: { threadId: v.union(v.id("chatThreads"), v.null()), text: v.string() },
-  handler: async (ctx, { threadId, text }) =>
-    enqueueMessage(ctx, { threadId, channel: "web", text, telegramChatId: null }),
+  args: {
+    threadId: v.union(v.id("chatThreads"), v.null()),
+    text: v.string(),
+    attachments: v.optional(v.array(v.object({ storageId: v.id("_storage"), name: v.string() }))),
+  },
+  handler: async (ctx, { threadId, text, attachments }) =>
+    enqueueMessage(ctx, { threadId, channel: "web", text, telegramChatId: null, attachments }),
+});
+
+/** What was read from an attachment (or why it couldn't be), so it's read only once. */
+export const saveAttachmentText = internalMutation({
+  args: {
+    messageId: v.id("chatMessages"),
+    storageId: v.id("_storage"),
+    text: v.union(v.string(), v.null()),
+    error: v.union(v.string(), v.null()),
+  },
+  handler: async (ctx, { messageId, storageId, text, error }) => {
+    const m = await ctx.db.get(messageId);
+    if (!m?.attachments) return;
+    await ctx.db.patch(messageId, {
+      attachments: m.attachments.map((a) => (a.storageId === storageId ? { ...a, text, error } : a)),
+    });
+  },
 });
 
 async function latestTelegramThread(ctx: Pick<QueryCtx, "db">) {
@@ -328,13 +407,29 @@ export const messages = ownerQuery({
         usage: thread.usage ?? null,
       },
       // The latest messages only; older ones live on in the thread summary.
-      messages: (
-        await ctx.db
-          .query("chatMessages")
-          .withIndex("by_thread", (q) => q.eq("threadId", threadId))
-          .order("desc")
-          .take(MESSAGES_SHOWN)
-      ).reverse(),
+      messages: await Promise.all(
+        (
+          await ctx.db
+            .query("chatMessages")
+            .withIndex("by_thread", (q) => q.eq("threadId", threadId))
+            .order("desc")
+            .take(MESSAGES_SHOWN)
+        )
+          .reverse()
+          .map(async (m) => ({
+            ...m,
+            attachments: await Promise.all(
+              (m.attachments ?? []).map(async (a) => ({
+                name: a.name,
+                mimeType: a.mimeType,
+                size: a.size,
+                read: a.text !== null,
+                error: a.error,
+                url: await ctx.storage.getUrl(a.storageId),
+              })),
+            ),
+          })),
+      ),
     };
   },
 });
