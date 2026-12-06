@@ -10,6 +10,7 @@ import { cn } from "#/lib/utils";
 const NAV = [
   { to: "/", label: "Inbox" },
   { to: "/opportunities", label: "Opportunities" },
+  { to: "/checklist", label: "Checklist" },
   { to: "/chat", label: "Chat" },
   { to: "/profile", label: "Profile" },
   { to: "/settings/notifications", label: "Settings" },
@@ -99,7 +100,9 @@ export function AppShell({ children }: { children: ReactNode }) {
             ))}
         </nav>
       </header>
-      <main className={cn("flex-1 py-6", fullHeight && "flex min-h-0 flex-col")}>{!hydrated ? null : token || isAuthRoute ? children : <SignIn />}</main>
+      <main className={cn("flex-1 py-6", fullHeight && "flex min-h-0 flex-col")}>
+        {!hydrated ? null : token || isAuthRoute ? children : <SignIn />}
+      </main>
       {pathname === "/" && (
         <footer className="flex items-center justify-center gap-4 border-t py-4">
           <ThemeToggle />

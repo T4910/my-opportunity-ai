@@ -21,6 +21,9 @@ crons.interval("retry failures", { minutes: 10 }, internal.failures.retryDue, {}
 // (what to do to get ready, next cycle's deadline, costs); see reviews.ts.
 crons.daily("review saved opportunities", { hourUTC: 6, minuteUTC: 0 }, internal.reviews.sweep, {});
 
+// Mondays 06:30 UTC, after the reviews: the checklist across all opportunities (checklist.ts).
+crons.weekly("checklist", { dayOfWeek: "monday", hourUTC: 6, minuteUTC: 30 }, internal.checklist.sweep, {});
+
 crons.daily("prune error log", { hourUTC: 3, minuteUTC: 30 }, internal.failures.prune, {});
 crons.daily("prune sessions", { hourUTC: 3, minuteUTC: 15 }, internal.auth.pruneExpired, {});
 crons.daily("prune telegram updates", { hourUTC: 3, minuteUTC: 20 }, internal.telegram.pruneUpdates, { keep: 500 });

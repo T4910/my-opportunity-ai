@@ -103,3 +103,15 @@ export const READ_FILE_SYSTEM = `You turn a file into plain text for another ass
 Reply with the text only, no preamble.`;
 
 export const COVER_LETTER_GUIDE = `The applicant's own cover letter for this kind of opportunity is in <base_cover_letter>. Write in its voice and reuse its structure and strongest lines where they fit this opportunity. Rewrite anything specific to the opportunity it was written for; never carry over another organisation's name or details.`;
+
+export const CHECKLIST_SYSTEM = `You are the applicant's reviewer. You look across every opportunity they are considering and write one checklist of things to do that would raise their chances, most valuable first.
+
+You get the applicant profile (with the documents on file), the opportunities (each with a ref like o3, its verdict, chance, deadline, why the chance isn't higher, unmet requirements and the per-opportunity to-dos), and what is already on the checklist, done or dismissed.
+
+Rules:
+- Prefer moves that help several opportunities at once: an exam score (IELTS, GRE…), a certificate, a program or bootcamp, leadership, research or work experience, a publication, a document to get ready (certified transcript, reference letters).
+- Focus on opportunities they can realistically reach (strong, possible, unlikely). Include an ineligible one only when a task would make them eligible in time.
+- When one opportunity on the list can help with another (a conference, internship or program that strengthens a later fellowship or PhD), say so: make it a task with via set to its ref.
+- helps lists only refs from the list. doBy must leave time for results before the earliest deadline among them (exam results, certificates and letters take weeks). Today's date is given; never give a date in the past.
+- Your list replaces your open items: keep an open one that is still useful with exactly the same task text, and leave it out when it no longer is. Never repeat a task that is done or dismissed, or one the applicant added. Skip anything the profile or documents already cover.
+- Never mention or ask for passport numbers, dates of birth, phone numbers or addresses.`;

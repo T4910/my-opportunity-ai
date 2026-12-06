@@ -194,3 +194,43 @@ export const ReviewOutput = Schema.Struct({
   }),
 });
 export type ReviewOutput = typeof ReviewOutput.Type;
+
+export const CHECKLIST_KINDS = [
+  "exam",
+  "certificate",
+  "program",
+  "experience",
+  "leadership",
+  "conference",
+  "publication",
+  "document",
+  "other",
+] as const;
+
+export const ChecklistOutput = Schema.Struct({
+  summary: s("One or two plain sentences: the few moves that would lift the most chances at once"),
+  items: Schema.Array(
+    Schema.Struct({
+      task: s(
+        "A short action, under 8 words, e.g. 'Take IELTS, aim 7.5', 'Get AWS Cloud Practitioner', 'Lead a student project'",
+      ),
+      detail: s("What exactly to do, how it helps each opportunity it lists, and the time or cost if known"),
+      kind: Schema.Literals(CHECKLIST_KINDS),
+      helps: Schema.Array(s("An opportunity ref from the list, e.g. 'o3'")).annotate({
+        description: "Refs of the opportunities this raises the chances for. At least one",
+      }),
+      via: nullableString(
+        "Ref of an opportunity on the list that is itself this step (e.g. attending a listed conference that helps a fellowship), else null",
+      ),
+      priority: Schema.Literals(["high", "medium", "low"]),
+      doBy: nullableString(
+        "YYYY-MM-DD to finish it by so results are ready before the earliest deadline it helps with, else null",
+      ),
+      doByText: s("A short timing note, e.g. 'results take 2 weeks; book by June'. Empty if none"),
+    }),
+  ).annotate({
+    description:
+      "Most valuable first: things that help several opportunities beat things that help one. At most 12. Empty if nothing is needed",
+  }),
+});
+export type ChecklistOutput = typeof ChecklistOutput.Type;
