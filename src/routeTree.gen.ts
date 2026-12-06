@@ -16,6 +16,7 @@ import { Route as AuthCallbackRouteImport } from './routes/auth/callback'
 import { Route as OpportunitiesIndexRouteImport } from './routes/opportunities/index'
 import { Route as OpportunitiesIdRouteImport } from './routes/opportunities/$id'
 import { Route as SettingsDiscoveryRouteImport } from './routes/settings/discovery'
+import { Route as SettingsFailuresRouteImport } from './routes/settings/failures'
 import { Route as SettingsNotificationsRouteImport } from './routes/settings/notifications'
 import { Route as SettingsProvidersRouteImport } from './routes/settings/providers'
 
@@ -54,6 +55,11 @@ const SettingsDiscoveryRoute = SettingsDiscoveryRouteImport.update({
   path: '/settings/discovery',
   getParentRoute: () => rootRouteImport,
 } as any)
+const SettingsFailuresRoute = SettingsFailuresRouteImport.update({
+  id: '/settings/failures',
+  path: '/settings/failures',
+  getParentRoute: () => rootRouteImport,
+} as any)
 const SettingsNotificationsRoute = SettingsNotificationsRouteImport.update({
   id: '/settings/notifications',
   path: '/settings/notifications',
@@ -72,6 +78,7 @@ export interface FileRoutesByFullPath {
   '/auth/callback': typeof AuthCallbackRoute
   '/opportunities/$id': typeof OpportunitiesIdRoute
   '/settings/discovery': typeof SettingsDiscoveryRoute
+  '/settings/failures': typeof SettingsFailuresRoute
   '/settings/notifications': typeof SettingsNotificationsRoute
   '/settings/providers': typeof SettingsProvidersRoute
   '/opportunities/': typeof OpportunitiesIndexRoute
@@ -83,6 +90,7 @@ export interface FileRoutesByTo {
   '/auth/callback': typeof AuthCallbackRoute
   '/opportunities/$id': typeof OpportunitiesIdRoute
   '/settings/discovery': typeof SettingsDiscoveryRoute
+  '/settings/failures': typeof SettingsFailuresRoute
   '/settings/notifications': typeof SettingsNotificationsRoute
   '/settings/providers': typeof SettingsProvidersRoute
   '/opportunities': typeof OpportunitiesIndexRoute
@@ -95,6 +103,7 @@ export interface FileRoutesById {
   '/auth/callback': typeof AuthCallbackRoute
   '/opportunities/$id': typeof OpportunitiesIdRoute
   '/settings/discovery': typeof SettingsDiscoveryRoute
+  '/settings/failures': typeof SettingsFailuresRoute
   '/settings/notifications': typeof SettingsNotificationsRoute
   '/settings/providers': typeof SettingsProvidersRoute
   '/opportunities/': typeof OpportunitiesIndexRoute
@@ -108,6 +117,7 @@ export interface FileRouteTypes {
     | '/auth/callback'
     | '/opportunities/$id'
     | '/settings/discovery'
+    | '/settings/failures'
     | '/settings/notifications'
     | '/settings/providers'
     | '/opportunities/'
@@ -119,6 +129,7 @@ export interface FileRouteTypes {
     | '/auth/callback'
     | '/opportunities/$id'
     | '/settings/discovery'
+    | '/settings/failures'
     | '/settings/notifications'
     | '/settings/providers'
     | '/opportunities'
@@ -130,6 +141,7 @@ export interface FileRouteTypes {
     | '/auth/callback'
     | '/opportunities/$id'
     | '/settings/discovery'
+    | '/settings/failures'
     | '/settings/notifications'
     | '/settings/providers'
     | '/opportunities/'
@@ -142,6 +154,7 @@ export interface RootRouteChildren {
   AuthCallbackRoute: typeof AuthCallbackRoute
   OpportunitiesIdRoute: typeof OpportunitiesIdRoute
   SettingsDiscoveryRoute: typeof SettingsDiscoveryRoute
+  SettingsFailuresRoute: typeof SettingsFailuresRoute
   SettingsNotificationsRoute: typeof SettingsNotificationsRoute
   SettingsProvidersRoute: typeof SettingsProvidersRoute
   OpportunitiesIndexRoute: typeof OpportunitiesIndexRoute
@@ -198,6 +211,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof SettingsDiscoveryRouteImport
       parentRoute: typeof rootRouteImport
     }
+    '/settings/failures': {
+      id: '/settings/failures'
+      path: '/settings/failures'
+      fullPath: '/settings/failures'
+      preLoaderRoute: typeof SettingsFailuresRouteImport
+      parentRoute: typeof rootRouteImport
+    }
     '/settings/notifications': {
       id: '/settings/notifications'
       path: '/settings/notifications'
@@ -222,6 +242,7 @@ const rootRouteChildren: RootRouteChildren = {
   AuthCallbackRoute: AuthCallbackRoute,
   OpportunitiesIdRoute: OpportunitiesIdRoute,
   SettingsDiscoveryRoute: SettingsDiscoveryRoute,
+  SettingsFailuresRoute: SettingsFailuresRoute,
   SettingsNotificationsRoute: SettingsNotificationsRoute,
   SettingsProvidersRoute: SettingsProvidersRoute,
   OpportunitiesIndexRoute: OpportunitiesIndexRoute,

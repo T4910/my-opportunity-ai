@@ -12,6 +12,9 @@ export function SettingsNav() {
       <Link to="/settings/discovery" className="meta no-underline" activeProps={{ className: "text-foreground" }}>
         discovery
       </Link>
+      <Link to="/settings/failures" className="meta no-underline" activeProps={{ className: "text-foreground" }}>
+        failures
+      </Link>
     </nav>
   );
 }

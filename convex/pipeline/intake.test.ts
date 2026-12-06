@@ -9,18 +9,20 @@ import { Notifier } from "../services/Notifier";
 import { Store } from "../services/Store";
 import { Web } from "../services/Web";
 import { dedupeCandidates } from "../model/research";
-import { IntakeRepo, MAX_CANDIDATES, runIntake } from "./intake";
+import { IntakeRepo, MAX_CANDIDATES, researchAgain, runIntake, type ResearchFailure } from "./intake";
 import { STARTED_MESSAGE, processIntakeRun, type RunIo } from "./intakeRun";
 
 function memoryRepo(profile = "# Applicant profile\nName: Tobi\nFirst Class BSc Computer Science") {
   const saved: Array<{ id: Id<"opportunities">; draft: OpportunityDraft }> = [];
+  const researchFailures: Array<ResearchFailure> = [];
   const layer = Layer.succeed(
     IntakeRepo,
     IntakeRepo.of({
       profileContext: () => Effect.succeed({ compiled: profile, tracks: ["frontend", "research"] }),
-      save: (draft) =>
+      recordResearchFailure: (failure) => Effect.sync(() => void researchFailures.push(failure)),
+      save: (draft, targetId) =>
         Effect.sync(() => {
-          const row = saved.find((s) => s.draft.dedupeKey === draft.dedupeKey);
+          const row = saved.find((s) => (targetId ? s.id === targetId : s.draft.dedupeKey === draft.dedupeKey));
           if (row) {
             row.draft = draft;
             return row.id;
@@ -31,7 +33,7 @@ function memoryRepo(profile = "# Applicant profile\nName: Tobi\nFirst Class BSc 
         }),
     }),
   );
-  return { layer, saved };
+  return { layer, saved, researchFailures };
 }
 
 const OFFICIAL = "https://www.ed.ac.uk/studying/postgraduate/msc-ai";
@@ -150,6 +152,41 @@ describe("runIntake", () => {
     expect(result.failures).toHaveLength(1);
     expect(result.cards[0]).toMatchObject({ score: null });
     expect(repo.saved[0]!.draft.assessment).toBeNull();
+    // Noted for a retry, with what research needs and which providers were tried.
+    expect(repo.researchFailures).toHaveLength(1);
+    expect(repo.researchFailures[0]).toMatchObject({
+      opportunityId: "opp1",
+      candidate: { title: "MSc Artificial Intelligence" },
+      intake: { source: "web", text: "x" },
+      telegramChatId: null,
+    });
+  });
+
+  it("a retry researches again and updates the opportunity it was saved as", async () => {
+    const repo = memoryRepo();
+    const failing = Llm.scripted({ extract: [{ isOpportunity: true, candidates: [candidate] }], research: [] });
+    await Effect.runPromise(
+      runIntake({ text: "x", image: null, source: "telegram", imageStorageId: null, telegramChatId: 42 }).pipe(
+        Effect.provide(Layer.mergeAll(failing.layer, webFixtures().layer, repo.layer)),
+      ),
+    );
+    expect(repo.researchFailures[0]!.telegramChatId).toBe(42);
+
+    // Research now names it differently, so its dedupe key changes; it must still land on opp1.
+    const working = Llm.scripted({
+      research: [{ ...researchReply, title: "MSc in Artificial Intelligence (2027 entry)" }],
+      extract: [assessmentReply(70)],
+    });
+    const card = await Effect.runPromise(
+      researchAgain(
+        candidate as never,
+        { text: "x", image: null, source: "telegram", imageStorageId: null },
+        "opp1" as never,
+      ).pipe(Effect.provide(Layer.mergeAll(working.layer, webFixtures().layer, repo.layer))),
+    );
+    expect(card).toMatchObject({ id: "opp1", score: 70 });
+    expect(repo.saved).toHaveLength(1);
+    expect(repo.saved[0]!.draft.assessment?.score).toBe(70);
   });
 
   it("returns nothing for messages that are not opportunities", async () => {
@@ -292,7 +329,7 @@ describe("processIntakeRun", () => {
 
   it("refuses oversized uploads with a readable message", async () => {
     const notifier = Notifier.recording();
-    const finished: Array<{ status: string }> = [];
+    const finished: Array<unknown> = [];
     const big: RunIo = {
       ...io(finished),
       readImage: () => Effect.succeed({ base64: "A".repeat(21 * 1024 * 1024), mimeType: "image/png" }),
@@ -307,7 +344,9 @@ describe("processIntakeRun", () => {
       ),
     ).catch(() => undefined);
     expect(notifier.sent.at(-1)!.message.text).toContain("over 15 MB");
-    expect(finished.at(-1)!.status).toBe("failed");
+    // Retrying can't fix an oversized image, so no retry is queued or offered.
+    expect(finished.at(-1)).toMatchObject({ status: "failed", permanent: true });
+    expect(notifier.sent.at(-1)!.message.buttons).toEqual([]);
   });
 
   it("reports a failure to the user and marks the run failed", async () => {
@@ -320,7 +359,8 @@ describe("processIntakeRun", () => {
       ),
     ).catch(() => undefined);
     expect(notifier.sent.at(-1)!.message.text).toMatch(/^❌ Failed/);
-    expect(finished.at(-1)!.status).toBe("failed");
+    expect(notifier.sent.at(-1)!.message.buttons.flat()[0]).toMatchObject({ callback_data: "rt:all" });
+    expect(finished.at(-1)).toMatchObject({ status: "failed", permanent: false });
   });
 });
 

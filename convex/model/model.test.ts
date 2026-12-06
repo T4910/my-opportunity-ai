@@ -1,10 +1,11 @@
 import { describe, expect, it } from "vite-plus/test";
 import { canonicalUrl, dedupeKey, extractUrls, htmlToText, parseDeadline } from "./text";
 import { dedupeCandidates, finalizeAssessment, rankResults, unverifiedFields, verifyCitations } from "./research";
-import { MAX_CHAIN_LENGTH, classifyFailure, cleanChain, cooldownUntil } from "./providers";
+import { MAX_CHAIN_LENGTH, classifyFailure, cleanChain, cooldownUntil, withRecommendedFallbacks } from "./providers";
 import {
   daysUntil,
   formatCard,
+  formatFailures,
   formatRunResult,
   looksLikeOpportunity,
   parseCallback,
@@ -138,6 +139,33 @@ describe("provider failures", () => {
     expect(classifyFailure(new Error("RESOURCE_EXHAUSTED: requests per day limit reached")).kind).toBe("dailyQuota");
     expect(classifyFailure(Object.assign(new Error("bad key"), { status: 401 })).kind).toBe("auth");
     expect(classifyFailure(new Error("fetch failed")).kind).toBe("transient");
+  });
+
+  it("treats an over-long prompt as too large, with no cooldown", () => {
+    // What Groq returned in production for research prompts.
+    const groq = classifyFailure(
+      new Error(
+        "413 Request too large for model `openai/gpt-oss-120b` in organization `org_x` service tier `on_demand` on tokens per minute (TPM): Limit 8000, Requested 9400",
+      ),
+    );
+    expect(groq.kind).toBe("tooLarge");
+    expect(cooldownUntil(groq.kind, 0, null)).toBeNull();
+  });
+
+  it("swaps retired models in a saved chain for the recommended OpenRouter fallbacks", () => {
+    const saved = [
+      { provider: "gemini" as const, model: "gemini-4-hydrogen" },
+      { provider: "groq" as const, model: "openai/gpt-oss-120b" },
+      { provider: "openrouter" as const, model: "google/gemma-4-31b-it:free" },
+    ];
+    expect(withRecommendedFallbacks("extract", saved)).toEqual([
+      { provider: "gemini", model: "gemini-4-hydrogen" },
+      { provider: "groq", model: "openai/gpt-oss-120b" },
+      { provider: "openrouter", model: "deepseek/deepseek-v4-flash" },
+      { provider: "openrouter", model: "qwen/qwen4-35b-a3b" },
+    ]);
+    const full = Array.from({ length: MAX_CHAIN_LENGTH }, (_, i) => ({ provider: "gemini" as const, model: `m${i}` }));
+    expect(withRecommendedFallbacks("draft", full)).toEqual(full);
   });
 
   it("reads retry-after hints", () => {
@@ -287,6 +315,33 @@ describe("chain editing", () => {
 });
 
 describe("telegram", () => {
+  it("lists failed work with when it is retried and a button per item", () => {
+    const now = 0;
+    const message = formatFailures(
+      [
+        {
+          _id: "f1",
+          label: "Research: MSc <AI>",
+          status: "waiting",
+          tries: 1,
+          nextRetryAt: 25 * 60_000,
+          error: "No research model",
+        },
+        { _id: "f2", label: "Reading a screenshot", status: "gaveUp", tries: 6, nextRetryAt: null, error: "boom" },
+        { _id: "f3", label: "Preparing: X", status: "retrying", tries: 2, nextRetryAt: null, error: "e" },
+      ],
+      now,
+    );
+    expect(message.text).toContain("MSc &lt;AI&gt;");
+    expect(message.text).toContain("try 2 in 25 min");
+    expect(message.text).toContain("gave up after 6 tries");
+    expect(message.text).toContain("retrying now");
+    expect(message.buttons.flat().map((b) => b.callback_data)).toEqual(["rt:f1", "rt:f2", "rt:all"]);
+    expect(formatFailures([], now).buttons).toEqual([]);
+    expect(parseCommand("/retry")).toEqual({ name: "retry" });
+    expect(parseCommand("/errors")).toEqual({ name: "errors" });
+  });
+
   const message = (extra: Record<string, unknown>) => ({
     update_id: 1,
     message: { message_id: 1, chat: { id: 42 }, ...extra },
@@ -317,6 +372,8 @@ describe("telegram", () => {
     expect(parseCommand("/nope")).toBeNull();
     expect(parseCallback("applied:xyz")).toEqual({ kind: "applied", opportunityId: "xyz" });
     expect(parseCallback("mem:id1:y")).toEqual({ kind: "memory", suggestionId: "id1", accept: true });
+    expect(parseCallback("rt:all")).toEqual({ kind: "retry", failureId: null });
+    expect(parseCallback("rt:abc")).toEqual({ kind: "retry", failureId: "abc" });
   });
 
   it("detects opportunity-like text", () => {

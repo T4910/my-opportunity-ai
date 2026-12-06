@@ -1,8 +1,10 @@
 import { v } from "convex/values";
 import { internalMutation, internalQuery, type MutationCtx } from "./_generated/server";
 import { internal } from "./_generated/api";
-import type { Id } from "./_generated/dataModel";
+import type { Doc, Id } from "./_generated/dataModel";
 import { ownerMutation, ownerQuery } from "./lib/owner";
+import { logError, recordFailure, resolveFailure } from "./failures";
+import { truncate } from "./model/text";
 
 const MAX_INTAKE_CHARS = 20_000;
 
@@ -46,15 +48,63 @@ export const markRunning = internalMutation({
   },
 });
 
+/** Records a failed intake or preparation run so it is retried; logs other kinds. */
+async function noteRunFailure(
+  ctx: MutationCtx,
+  run: Doc<"runs">,
+  error: string,
+  attempts: Array<{ key: string; outcome: string }>,
+) {
+  if (run.kind === "intake") {
+    const what = run.input.text.trim()
+      ? `“${truncate(run.input.text.trim().replace(/\s+/g, " "), 60)}”`
+      : "a screenshot";
+    await recordFailure(ctx, {
+      task: "intake",
+      label: `Reading ${what}`,
+      runId: run._id,
+      telegramChatId: run.telegramChatId,
+      error,
+      attempts,
+    });
+  } else if (run.kind === "draft" && run.opportunityIds[0]) {
+    const o = await ctx.db.get(run.opportunityIds[0]);
+    await recordFailure(ctx, {
+      task: "prepare",
+      label: `Preparing: ${o?.title ?? "an application"}`,
+      opportunityId: run.opportunityIds[0],
+      runId: run._id,
+      telegramChatId: run.telegramChatId,
+      error,
+      attempts,
+    });
+  } else {
+    await logError(ctx, { scope: `task:${run.kind}`, label: run.kind, kind: "failed", message: error });
+  }
+}
+
 export const finish = internalMutation({
   args: {
     runId: v.id("runs"),
     status: v.union(v.literal("done"), v.literal("failed")),
     opportunityIds: v.array(v.id("opportunities")),
     error: v.union(v.string(), v.null()),
+    /** The providers tried, when the failure was a chain running out. */
+    attempts: v.optional(v.array(v.object({ key: v.string(), outcome: v.string() }))),
+    /** Retrying can't help (e.g. an oversized image): log it, don't queue a retry. */
+    permanent: v.optional(v.boolean()),
   },
-  handler: async (ctx, { runId, status, opportunityIds, error }) => {
+  handler: async (ctx, { runId, status, opportunityIds, error, attempts, permanent }) => {
+    const run = await ctx.db.get(runId);
+    if (!run) return;
     await ctx.db.patch(runId, { status, opportunityIds, error, finishedAt: Date.now() });
+    if (status === "failed" && permanent)
+      await logError(ctx, { scope: `task:${run.kind}`, label: run.kind, kind: "not retried", message: error ?? "" });
+    else if (status === "failed")
+      await noteRunFailure(ctx, { ...run, opportunityIds }, error ?? "failed", attempts ?? []);
+    else if (run.kind === "intake") await resolveFailure(ctx, "intake", { runId });
+    else if (run.kind === "draft" && run.opportunityIds[0])
+      await resolveFailure(ctx, "prepare", { opportunityId: run.opportunityIds[0] });
   },
 });
 
@@ -114,11 +164,9 @@ export const closeStale = internalMutation({
           .collect();
         for (const run of open) {
           if (now - (run.startedAt ?? run._creationTime) < STALE_RUN_MS) continue;
-          await ctx.db.patch(run._id, {
-            status: "failed",
-            error: "Stopped without finishing; try again",
-            finishedAt: now,
-          });
+          const error = "Stopped without finishing (the worker timed out or crashed)";
+          await ctx.db.patch(run._id, { status: "failed", error, finishedAt: now });
+          await noteRunFailure(ctx, run, error, []);
           closed++;
         }
       }

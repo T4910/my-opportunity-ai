@@ -69,6 +69,7 @@ function memoryRepo() {
           saved.push(draft.title);
           return `opp${saved.length}` as Id<"opportunities">;
         }),
+      recordResearchFailure: () => Effect.void,
     }),
   );
   return { layer, saved };
@@ -125,6 +126,7 @@ describe("discovery budget", () => {
       IntakeRepo.of({
         profileContext: () => Effect.succeed({ compiled: "", tracks: [] }),
         save: () => Effect.fail(new StoreError({ message: "db down", cause: null })),
+        recordResearchFailure: () => Effect.void,
       }),
     );
     let charged = 0;

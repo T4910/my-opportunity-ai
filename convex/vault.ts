@@ -7,6 +7,7 @@ import { canonicalUrl } from "./model/text";
 import { isSensitivePlaceholder, placeholderValues } from "./model/placeholders";
 import { mergeTraits } from "./pipeline/sources";
 import { documentKind, profileFields } from "./schema";
+import { recordFailure, resolveFailure } from "./failures";
 
 export async function loadProfile(ctx: Pick<QueryCtx, "db">): Promise<Profile> {
   const doc = await ctx.db.query("profile").first();
@@ -247,6 +248,7 @@ export const sourceIngested = internalMutation({
     const source = await ctx.db.get(id);
     if (!source) return;
     await ctx.db.patch(id, { status: "ok", summary, error: null, lastFetchedAt: Date.now() });
+    await resolveFailure(ctx, "readSource", { sourceId: id });
     if (sample) {
       const old = await ctx.db
         .query("writingSamples")
@@ -266,7 +268,10 @@ export const sourceIngested = internalMutation({
 export const sourceFailed = internalMutation({
   args: { id: v.id("linkedSources"), error: v.string() },
   handler: async (ctx, { id, error }) => {
-    if (await ctx.db.get(id)) await ctx.db.patch(id, { status: "failed", error, lastFetchedAt: Date.now() });
+    const source = await ctx.db.get(id);
+    if (!source) return;
+    await ctx.db.patch(id, { status: "failed", error, lastFetchedAt: Date.now() });
+    await recordFailure(ctx, { task: "readSource", label: `Reading ${source.url}`, sourceId: id, error });
   },
 });
 

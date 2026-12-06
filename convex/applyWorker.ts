@@ -6,6 +6,8 @@ import { internalAction } from "./_generated/server";
 import { internal } from "./_generated/api";
 import { optionalEnv } from "./lib/env";
 import { prepareApplication } from "./pipeline/apply";
+import { attemptsOf } from "./pipeline/intake";
+import { RETRY_BUTTONS } from "./pipeline/intakeRun";
 import { PREPARE_STARTED, formatPrepared } from "./model/telegram";
 import { escapeHtml } from "./model/text";
 import { Notifier } from "./services/Notifier";
@@ -19,8 +21,8 @@ export const processRun = internalAction({
     const opportunityId = run.opportunityIds[0];
     const chatId = run.telegramChatId;
     const siteUrl = optionalEnv("SITE_URL")?.replace(/\/+$/, "") ?? "";
-    const finish = (status: "done" | "failed", error: string | null) =>
-      ctx.runMutation(internal.runs.finish, { runId, status, opportunityIds: run.opportunityIds, error });
+    const finish = (status: "done" | "failed", error: string | null, attempts?: ReturnType<typeof attemptsOf>) =>
+      ctx.runMutation(internal.runs.finish, { runId, status, opportunityIds: run.opportunityIds, error, attempts });
 
     const program = Effect.gen(function* () {
       const notifier = yield* Notifier;
@@ -47,8 +49,11 @@ export const processRun = internalAction({
           const error = Cause.squash(cause);
           const reason = error instanceof Error ? error.message : String(error);
           return Effect.andThen(
-            Effect.promise(() => finish("failed", reason)),
-            tell(`❌ Couldn't prepare it: ${escapeHtml(reason)}`),
+            Effect.promise(() => finish("failed", reason, attemptsOf(error))),
+            tell(
+              `❌ Couldn't prepare it: ${escapeHtml(reason)}\nI'll try again automatically; /retry shows what's waiting.`,
+              RETRY_BUTTONS,
+            ),
           );
         }),
       );
