@@ -17,6 +17,7 @@ export async function enqueueIntake(
     telegramFileId: string | null;
     imageStorageId: Id<"_storage"> | null;
     forceResearch?: boolean;
+    targetId?: Id<"opportunities">;
   },
 ): Promise<Id<"runs">> {
   const runId = await ctx.db.insert("runs", {
@@ -28,6 +29,7 @@ export async function enqueueIntake(
       imageStorageId: input.imageStorageId,
       telegramFileId: input.telegramFileId,
       ...(input.forceResearch ? { forceResearch: true } : {}),
+      ...(input.targetId ? { targetId: input.targetId } : {}),
     },
     telegramChatId: input.telegramChatId,
     opportunityIds: [],

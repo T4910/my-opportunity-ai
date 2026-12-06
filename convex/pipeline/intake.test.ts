@@ -16,6 +16,7 @@ import { STARTED_MESSAGE, processIntakeRun, type RunIo } from "./intakeRun";
 function memoryRepo(
   profile = "# Applicant profile\nName: Tobi\nFirst Class BSc Computer Science",
   known: ReadonlyArray<SeenCard> = [],
+  recorded = true,
 ) {
   const saved: Array<{ id: Id<"opportunities">; draft: OpportunityDraft }> = [];
   const researchFailures: Array<ResearchFailure> = [];
@@ -23,8 +24,8 @@ function memoryRepo(
     IntakeRepo,
     IntakeRepo.of({
       profileContext: () => Effect.succeed({ compiled: profile, tracks: ["frontend", "research"] }),
-      recordResearchFailure: (failure) => Effect.sync(() => void researchFailures.push(failure)),
-      findSeen: (c) => Effect.succeed(known.find((k) => k.title === c.title) ?? null),
+      recordResearchFailure: (failure) => Effect.sync(() => (researchFailures.push(failure), recorded)),
+      findSeen: (cs) => Effect.succeed(cs.map((c) => known.find((k) => k.title === c.title) ?? null)),
       save: (draft, targetId) =>
         Effect.sync(() => {
           const row = saved.find((s) => (targetId ? s.id === targetId : s.draft.dedupeKey === draft.dedupeKey));
@@ -260,6 +261,55 @@ describe("already seen", () => {
     );
     expect(result.seen).toEqual([]);
     expect(result.cards).toHaveLength(1);
+  });
+});
+
+describe("research again", () => {
+  const input = {
+    text: "MSc Artificial Intelligence — University of Edinburgh",
+    image: null,
+    source: "telegram" as const,
+    imageStorageId: null,
+    forceResearch: true,
+    targetId: "opp1" as Id<"opportunities">,
+  };
+
+  it("updates the opportunity it was pressed on", async () => {
+    const llm = Llm.scripted({
+      extract: [{ isOpportunity: true, candidates: [candidate] }, assessmentReply(70)],
+      research: [researchReply],
+    });
+    const repo = memoryRepo();
+    repo.saved.push({ id: "opp1" as Id<"opportunities">, draft: { title: "Old" } as OpportunityDraft });
+    const result = await Effect.runPromise(
+      runIntake(input).pipe(Effect.provide(Layer.mergeAll(llm.layer, webFixtures().layer, repo.layer))),
+    );
+    expect(result.cards.map((c) => c.id)).toEqual(["opp1"]);
+    expect(repo.saved).toHaveLength(1);
+  });
+
+  it("leaves it as it was when research fails, and says so instead of promising a retry", async () => {
+    const llm = Llm.scripted({ extract: [{ isOpportunity: true, candidates: [candidate] }] });
+    const repo = memoryRepo();
+    const result = await Effect.runPromise(
+      runIntake(input).pipe(Effect.provide(Layer.mergeAll(llm.layer, Web.fixtures({}).layer, repo.layer))),
+    );
+    expect(result.cards).toEqual([]);
+    expect(result.failures).toEqual([]);
+    expect(result.refreshFailures).toHaveLength(1);
+    expect(repo.saved).toEqual([]);
+  });
+
+  it("a failed refresh of an already scored opportunity isn't reported as queued for retry", async () => {
+    const llm = Llm.scripted({ extract: [{ isOpportunity: true, candidates: [candidate] }] });
+    const repo = memoryRepo(undefined, [], false);
+    const result = await Effect.runPromise(
+      runIntake({ text: "x", image: null, source: "web", imageStorageId: null }).pipe(
+        Effect.provide(Layer.mergeAll(llm.layer, Web.fixtures({}).layer, repo.layer)),
+      ),
+    );
+    expect(result.failures).toEqual([]);
+    expect(result.refreshFailures).toHaveLength(1);
   });
 });
 

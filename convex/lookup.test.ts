@@ -63,14 +63,20 @@ describe("already seen", () => {
     const t = convexTest(schema, modules);
     const id = await t.run((ctx) => ctx.db.insert("opportunities", opportunity("applied", Date.now())));
 
-    const byLink = await t.query(internal.opportunities.seenFor, {
-      title: "Some post",
-      organization: "",
-      urls: ["https://chevening.org/scholarships/"],
-    });
+    const byLink = (
+      await t.query(internal.opportunities.seenFor, {
+        candidates: [
+          { title: "Chevening", organization: "", urls: ["https://chevening.org/scholarships/"], deadlineIso: null },
+        ],
+      })
+    )[0];
     expect(byLink).toMatchObject({ id, summary: "You applied on 3 Mar 2026.", settled: true });
     expect(
-      await t.query(internal.opportunities.seenFor, { title: "Chevening Scholarship", organization: "", urls: [] }),
+      (
+        await t.query(internal.opportunities.seenFor, {
+          candidates: [{ title: "Chevening Scholarship", organization: "", urls: [], deadlineIso: null }],
+        })
+      )[0],
     ).toMatchObject({ id });
 
     const found = await t.query(internal.opportunities.lookup, { query: "chevening" });
@@ -82,7 +88,11 @@ describe("already seen", () => {
     const t = convexTest(schema, modules);
     await t.run((ctx) => ctx.db.insert("opportunities", opportunity("assessed", Date.now() - 40 * 86_400_000)));
     expect(
-      await t.query(internal.opportunities.seenFor, { title: "Chevening Scholarship", organization: "", urls: [] }),
+      (
+        await t.query(internal.opportunities.seenFor, {
+          candidates: [{ title: "Chevening Scholarship", organization: "", urls: [], deadlineIso: null }],
+        })
+      )[0],
     ).toBeNull();
   });
 
@@ -98,8 +108,36 @@ describe("already seen", () => {
       telegramChatId: 42,
       input: {
         forceResearch: true,
+        targetId: id,
         text: "Chevening Scholarship — UK Government\nhttps://www.chevening.org/scholarships",
       },
     });
+  });
+});
+
+describe("saving a new round", () => {
+  it("keeps next year's round on the same page apart from the one you applied to", async () => {
+    const t = convexTest(schema, modules);
+    const old = await t.run((ctx) => ctx.db.insert("opportunities", opportunity("applied", Date.now())));
+    const {
+      status: _s,
+      outcome: _o,
+      appliedAt: _a,
+      draft: _d,
+      applySheet: _as,
+      prefilledFormUrl: _p,
+      gmailDraftId: _g,
+      followUpSentAt: _f,
+      ...draft
+    } = opportunity("assessed", Date.now());
+    const next = { ...draft, cycleYear: 2028, dedupeKey: "chevening scholarship|uk government|2028" };
+    // Also when "Research again" was pressed on the old round.
+    const id = await t.mutation(internal.opportunities.saveFromPipeline, { draft: next, targetId: old });
+    expect(id).not.toBe(old);
+    const rows = await t.run((ctx) => ctx.db.query("opportunities").collect());
+    expect(rows.map((r) => [r.cycleYear, r.status])).toEqual([
+      [2027, "applied"],
+      [2028, "assessed"],
+    ]);
   });
 });

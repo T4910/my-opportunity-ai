@@ -44,17 +44,23 @@ export const opportunityDraft = v.object({
 });
 export type OpportunityDraft = Infer<typeof opportunityDraft>;
 
-/** The saved opportunity with the same official page, else the same name|organisation|cycle key. */
+/** Both cycles known and different: a scholarship's 2028 round is not its 2027 one, even on the same page. */
+const otherCycle = (a: number | null, b: number | null) => a !== null && b !== null && a !== b;
+
+/** The saved opportunity with the same official page (same cycle), else the same name|organisation|cycle key. */
 async function findExisting(
   ctx: Pick<MutationCtx, "db">,
   officialUrl: string | null,
   dedupeKey: string,
+  cycleYear: number | null,
 ): Promise<Doc<"opportunities"> | null> {
   if (officialUrl) {
-    const byUrl = await ctx.db
-      .query("opportunities")
-      .withIndex("by_officialUrl", (q) => q.eq("officialUrl", officialUrl))
-      .first();
+    const byUrl = (
+      await ctx.db
+        .query("opportunities")
+        .withIndex("by_officialUrl", (q) => q.eq("officialUrl", officialUrl))
+        .collect()
+    ).find((o) => !otherCycle(o.cycleYear, cycleYear));
     if (byUrl) return byUrl;
   }
   return ctx.db
@@ -88,8 +94,11 @@ export const saveFromPipeline = internalMutation({
   handler: async (ctx, { draft, targetId }): Promise<Id<"opportunities">> => {
     const officialUrl = draft.officialUrl ? canonicalUrl(draft.officialUrl) : null;
     const status: Doc<"opportunities">["status"] = draft.assessment ? "assessed" : "captured";
+    // A target in another cycle (Research again found next year's round) gets a row of its own.
+    const target = targetId ? await ctx.db.get(targetId) : null;
     const existing =
-      (targetId ? await ctx.db.get(targetId) : null) ?? (await findExisting(ctx, officialUrl, draft.dedupeKey));
+      (target && !otherCycle(target.cycleYear, draft.cycleYear) ? target : null) ??
+      (await findExisting(ctx, officialUrl, draft.dedupeKey, draft.cycleYear));
     // Scored now, so research no longer needs retrying.
     if (existing && draft.assessment) await resolveFailure(ctx, "research", { opportunityId: existing._id });
     if (existing) {
@@ -271,18 +280,28 @@ const toSeenCard = (o: Doc<"opportunities">): SeenCard => ({
   settled: isSettled(o),
 });
 
-/** The saved opportunity a new candidate already is, when it shouldn't be researched again. */
+/**
+ * For each candidate in a post, the saved opportunity it already is when it
+ * shouldn't be researched again (else null). One read of the table per post.
+ */
 export const seenFor = internalQuery({
   args: {
-    title: v.string(),
-    organization: v.string(),
-    urls: v.array(v.string()),
-    deadlineIso: v.optional(v.union(v.string(), v.null())),
+    candidates: v.array(
+      v.object({
+        title: v.string(),
+        organization: v.string(),
+        urls: v.array(v.string()),
+        deadlineIso: v.union(v.string(), v.null()),
+      }),
+    ),
   },
-  handler: async (ctx, candidate): Promise<SeenCard | null> => {
+  handler: async (ctx, { candidates }): Promise<Array<SeenCard | null>> => {
     const rows = await ctx.db.query("opportunities").collect();
-    const match = findSeen(candidate, rows);
-    return match && skipResearchFor(match, Date.now()) ? toSeenCard(match) : null;
+    const now = Date.now();
+    return candidates.map((candidate) => {
+      const match = findSeen(candidate, rows);
+      return match && skipResearchFor(match, now) ? toSeenCard(match) : null;
+    });
   },
 });
 
@@ -316,6 +335,7 @@ export const researchAgain = internalMutation({
       telegramFileId: null,
       imageStorageId: null,
       forceResearch: true,
+      targetId: id,
     });
     return { title: o.title };
   },

@@ -240,15 +240,24 @@ export type SeenCard = {
   settled: boolean;
 };
 
-const seenTitle = (c: SeenCard) =>
-  `<b>${escapeHtml(c.title)}</b>${c.organization ? ` — ${escapeHtml(c.organization)}` : ""}`;
+/**
+ * Fields are cut before escaping, so a message never ends mid-tag or mid-entity
+ * and five /find results stay well under Telegram's 4,096 characters.
+ */
+const seenTitle = (c: SeenCard, max = 120) =>
+  `<b>${escapeHtml(truncate(c.title, max))}</b>${c.organization ? ` — ${escapeHtml(truncate(c.organization, 60))}` : ""}`;
+const seenSummary = (c: SeenCard, max = 300) => escapeHtml(truncate(c.summary, max));
+
+/** More seen items than this from one post are listed in one message, not one message each. */
+export const SEEN_SEPARATELY = 3;
+const SEEN_LISTED = 8;
 
 /** "You've already seen this", with a button to research it again anyway. */
 export function formatSeen(card: SeenCard, siteUrl: string): OutgoingMessage {
   const buttons: Array<InlineButton> = [{ text: "🔄 Research again", callback_data: `rr:${card.id}` }];
   if (!card.settled) buttons.push({ text: "🗓 Save for later", callback_data: `later:${card.id}` });
   return {
-    text: `👀 You've already seen this: ${seenTitle(card)}\n${escapeHtml(card.summary)}${actionLinks(siteUrl, card.id, ["open"])}`,
+    text: `👀 You've already seen this: ${seenTitle(card)}\n${seenSummary(card)}${actionLinks(siteUrl, card.id, ["open"])}`,
     buttons: [buttons],
   };
 }
@@ -263,10 +272,25 @@ export function formatFind(query: string, matches: ReadonlyArray<SeenCard>, site
       buttons: [],
     };
   const lines = matches.map(
-    (c) => `${seenTitle(c)}\n${escapeHtml(c.summary)}${siteUrl ? ` ${actionLink(siteUrl, c.id)}` : ""}`,
+    (c) => `${seenTitle(c)}\n${seenSummary(c)}${siteUrl ? ` ${actionLink(siteUrl, c.id)}` : ""}`,
   );
   const head = matches.length === 1 ? `🔎 Found 1 match for “${q}”` : `🔎 Found ${matches.length} matches for “${q}”`;
   return { text: `${head}\n\n${lines.join("\n\n")}`, buttons: [] };
+}
+
+/** Many already-seen items from one post (a roundup): one message, with "Research again" for the first few. */
+export function formatSeenList(seen: ReadonlyArray<SeenCard>, siteUrl: string): OutgoingMessage {
+  const shown = seen.slice(0, SEEN_LISTED);
+  const lines = shown.map(
+    (c) => `• ${seenTitle(c, 80)}\n${seenSummary(c, 160)}${siteUrl ? ` ${actionLink(siteUrl, c.id)}` : ""}`,
+  );
+  const more = seen.length > shown.length ? `\n\n…and ${seen.length - shown.length} more.` : "";
+  return {
+    text: `👀 You've already seen ${seen.length} of these:\n\n${lines.join("\n\n")}${more}`,
+    buttons: shown
+      .slice(0, 5)
+      .map((c) => [{ text: `🔄 Research again: ${truncate(c.title, 30)}`, callback_data: `rr:${c.id}` }]),
+  };
 }
 
 export function formatRunResult(
@@ -275,7 +299,8 @@ export function formatRunResult(
   now: number,
   seen: ReadonlyArray<SeenCard> = [],
 ): Array<OutgoingMessage> {
-  const seenMessages = seen.map((card) => formatSeen(card, siteUrl));
+  const seenMessages =
+    seen.length > SEEN_SEPARATELY ? [formatSeenList(seen, siteUrl)] : seen.map((card) => formatSeen(card, siteUrl));
   if (cards.length === 0 && seenMessages.length) return seenMessages;
   if (cards.length === 0) {
     return [
@@ -292,7 +317,7 @@ export function formatRunResult(
   if (ineligible.length) {
     const lines = ineligible.map(
       (c) =>
-        `🔴 <b>${escapeHtml(c.title)}</b> — ${escapeHtml(truncate(c.reasons[0] ?? "not eligible", 140))}${siteUrl ? ` ${actionLink(siteUrl, c.id)}` : ""}`,
+        `🔴 <b>${escapeHtml(truncate(c.title, 120))}</b> — ${escapeHtml(truncate(c.reasons[0] ?? "not eligible", 140))}${siteUrl ? ` ${actionLink(siteUrl, c.id)}` : ""}`,
     );
     messages.push({ text: `<b>Not eligible (${ineligible.length})</b>\n${lines.join("\n")}`, buttons: [] });
   }
@@ -301,7 +326,7 @@ export function formatRunResult(
 
 export function formatCard(card: OpportunityCard, now: number): string {
   const icon = card.verdict ? (VERDICT_ICON[card.verdict] ?? "⚪") : "⚪";
-  const header = `${icon} <b>${escapeHtml(card.title)}</b>${card.organization ? ` — ${escapeHtml(card.organization)}` : ""}`;
+  const header = `${icon} <b>${escapeHtml(truncate(card.title, 150))}</b>${card.organization ? ` — ${escapeHtml(truncate(card.organization, 80))}` : ""}`;
   const score = card.score === null ? "not scored" : `<code>${card.score}/100</code> ${card.verdict ?? ""}`;
   const reasons = card.reasons.slice(0, 3).map((r) => `• ${escapeHtml(truncate(r, 180))}`);
   const referral =

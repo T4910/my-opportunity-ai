@@ -122,37 +122,56 @@ export type SeenCandidate = {
 
 const yearOf = (ms: number | null) => (ms === null ? null : new Date(ms).getUTCFullYear());
 
-/** The saved opportunity is an earlier cycle than the post (its year, or its deadline's, is before the post's). */
+/**
+ * The saved opportunity is an earlier round than the post: its deadline falls
+ * in an earlier year than the post's. Deadlines are compared with deadlines
+ * (not the intake year, which is often the year after the deadline).
+ */
 function earlierCycle(o: LookupRow, deadlineIso: string | null | undefined): boolean {
   const postYear = deadlineIso ? Number(deadlineIso.slice(0, 4)) : Number.NaN;
-  const savedYear = o.cycleYear ?? yearOf(o.deadline);
+  const savedYear = yearOf(o.deadline);
   return Number.isFinite(postYear) && savedYear !== null && postYear > savedYear;
 }
 
+/** A page on a site, not the bare domain (a portal's front page says nothing about which award). */
+const specificUrl = (url: string | null) => (url && new URL(url).pathname.length > 1 ? url : null);
+
 /**
- * An official or application link shared, else the same name and organisation
- * (either blank allowed). A saved earlier cycle doesn't count: the new one is
- * researched.
+ * A shared official page is not enough on its own (one university page can
+ * list many awards): the names must share most words, or the organisations
+ * match.
  */
-export function findSeen<R extends LookupRow>(candidate: SeenCandidate, rows: ReadonlyArray<R>): R | null {
-  const match = matchSeen(candidate, rows);
-  return match && !earlierCycle(match, candidate.deadlineIso) ? match : null;
+function corroborates(candidate: SeenCandidate, o: LookupRow): boolean {
+  const org = normalizeName(candidate.organization);
+  if (org && org === normalizeName(o.organization)) return true;
+  return (
+    matchScore(candidate.title, o) >= MIN_SEARCH_SCORE ||
+    matchScore(o.title, { title: candidate.title, organization: candidate.organization }) >= MIN_SEARCH_SCORE
+  );
 }
 
-function matchSeen<R extends LookupRow>(candidate: SeenCandidate, rows: ReadonlyArray<R>): R | null {
-  const urls = new Set(candidate.urls.map((u) => canonicalUrl(u)).filter((u): u is string => !!u));
-  const byUrl = rows.find((o) =>
-    [o.officialUrl, o.applyMethod.url].some((u) => {
-      const c = u ? canonicalUrl(u) : null;
-      return c !== null && urls.has(c);
-    }),
-  );
+/**
+ * The saved opportunity a new post's candidate already is: the same official
+ * page (corroborated by name or organisation), else the same name and
+ * organisation (either blank allowed). Earlier rounds are left out first, so
+ * a saved current round still matches when an older one exists; the newest
+ * match wins.
+ */
+export function findSeen<R extends LookupRow>(candidate: SeenCandidate, rows: ReadonlyArray<R>): R | null {
+  const current = rows
+    .filter((o) => !earlierCycle(o, candidate.deadlineIso))
+    .sort((a, b) => b.statusChangedAt - a.statusChangedAt);
+  const urls = new Set(candidate.urls.map((u) => specificUrl(canonicalUrl(u))).filter((u): u is string => u !== null));
+  const byUrl = current.find((o) => {
+    const official = o.officialUrl ? specificUrl(canonicalUrl(o.officialUrl)) : null;
+    return official !== null && urls.has(official) && corroborates(candidate, o);
+  });
   if (byUrl) return byUrl;
   const title = normalizeName(candidate.title);
   const org = normalizeName(candidate.organization);
   if (!title) return null;
   return (
-    rows.find((o) => {
+    current.find((o) => {
       const [t, g] = o.dedupeKey.split("|");
       const sameTitle = t === title || normalizeName(o.title) === title;
       const otherOrg = g ?? normalizeName(o.organization);
@@ -171,7 +190,11 @@ export function isSettled(o: LookupRow): boolean {
 /** Undecided matches checked longer ago than this are researched again. */
 export const RECHECK_AFTER_MS = 30 * DAY;
 
-const APPLIED = new Set<LookupRow["status"]>(["applied", "interviewing", "outcome"]);
+/** Applied to (an "expired" outcome without an application date means it closed first). */
+const applied = (o: LookupRow) =>
+  o.status === "applied" ||
+  o.status === "interviewing" ||
+  (o.status === "outcome" && (o.outcome === "accepted" || o.outcome === "rejected" || o.appliedAt !== null));
 
 /**
  * Research is skipped for a match decided on, or checked in the last 30 days.
@@ -179,7 +202,7 @@ const APPLIED = new Set<LookupRow["status"]>(["applied", "interviewing", "outcom
  * likely the next cycle.
  */
 export function skipResearchFor(o: LookupRow, now: number): boolean {
-  if (o.deadline !== null && o.deadline < now && !APPLIED.has(o.status)) return false;
+  if (o.deadline !== null && o.deadline < now && !applied(o)) return false;
   if (isSettled(o)) return true;
   return o.assessment !== null && now - o.assessment.assessedAt < RECHECK_AFTER_MS;
 }

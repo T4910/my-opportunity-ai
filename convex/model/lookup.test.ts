@@ -88,12 +88,16 @@ describe("searchOpportunities", () => {
 });
 
 describe("findSeen", () => {
-  it("matches by official or application link, then by name and organisation", () => {
+  it("matches by official page (with the name or organisation to back it), then by name and organisation", () => {
     const rows = [row()];
+    const page = ["http://chevening.org/scholarships"];
+    expect(findSeen({ title: "Chevening Scholarships 2027", organization: "", urls: page }, rows)).toBe(rows[0]);
+    expect(findSeen({ title: "Awards", organization: "UK Government", urls: page }, rows)).toBe(rows[0]);
+    // A shared page or portal alone doesn't make two awards the same.
+    expect(findSeen({ title: "Marshall Scholarship", organization: "", urls: page }, rows)).toBeNull();
     expect(
-      findSeen({ title: "Something else", organization: "", urls: ["http://chevening.org/scholarships"] }, rows),
-    ).toBe(rows[0]);
-    expect(findSeen({ title: "x", organization: "", urls: ["https://apply.chevening.org/"] }, rows)).toBe(rows[0]);
+      findSeen({ title: "Chevening Scholarship x", organization: "", urls: ["https://apply.chevening.org/"] }, rows),
+    ).toBeNull();
     expect(findSeen({ title: "The Chevening Scholarship", organization: "UK Government", urls: [] }, rows)).toBe(
       rows[0],
     );
@@ -106,7 +110,7 @@ describe("findSeen", () => {
 
 describe("new cycles", () => {
   it("doesn't call a later year's post the one already saved", () => {
-    const rows = [row({ status: "applied" })];
+    const rows = [row({ status: "applied", deadline: Date.UTC(2027, 10, 5) })];
     const post = { title: "Chevening Scholarship", organization: "UK Government", urls: [] };
     expect(findSeen({ ...post, deadlineIso: "2027-11-05" }, rows)).toBe(rows[0]);
     expect(findSeen({ ...post, deadlineIso: "2028-11-05" }, rows)).toBeNull();
@@ -118,6 +122,47 @@ describe("new cycles", () => {
     expect(skipResearchFor(row({ ...closed, status: "skipped" }), NOW)).toBe(false);
     expect(skipResearchFor(row({ ...closed, status: "later" }), NOW)).toBe(false);
     expect(skipResearchFor(row({ ...closed, status: "applied" }), NOW)).toBe(true);
+  });
+});
+
+describe("review fixes", () => {
+  const post = { title: "Chevening Scholarship", organization: "UK Government", urls: [] };
+
+  it("compares the post's deadline with the saved deadline, not the intake year", () => {
+    // 2027 intake, closing November 2026; the next round closes November 2027.
+    const rows = [row({ status: "applied", cycleYear: 2027, deadline: Date.UTC(2026, 10, 5) })];
+    expect(findSeen({ ...post, deadlineIso: "2027-11-05" }, rows)).toBeNull();
+    expect(findSeen({ ...post, deadlineIso: "2026-11-05" }, rows)).toBe(rows[0]);
+  });
+
+  it("an older round doesn't hide the current one", () => {
+    const old = row({
+      _id: "old" as Id<"opportunities">,
+      deadline: Date.UTC(2025, 10, 5),
+      statusChangedAt: NOW - 400 * DAY,
+    });
+    const current = row({ _id: "cur" as Id<"opportunities">, status: "applied", deadline: Date.UTC(2026, 10, 5) });
+    expect(findSeen({ ...post, deadlineIso: "2026-11-05" }, [old, current])?._id).toBe("cur");
+  });
+
+  it("an expired outcome without an application isn't treated as applied", () => {
+    const closed = { deadline: NOW - DAY, status: "outcome" as const };
+    expect(skipResearchFor(row({ ...closed, outcome: "expired", appliedAt: null }), NOW)).toBe(false);
+    expect(skipResearchFor(row({ ...closed, outcome: "rejected" }), NOW)).toBe(true);
+  });
+
+  it("covers every status in plain words", () => {
+    expect(statusSummary(row({ status: "interviewing", appliedAt: Date.UTC(2026, 2, 3, 12) }))).toBe(
+      "You applied on 3 Mar 2026 and are interviewing.",
+    );
+    expect(statusSummary(row({ status: "preparing", preparedAt: Date.UTC(2026, 10, 30, 12) }))).toBe(
+      "You're preparing it; the application was drafted on 30 Nov 2026.",
+    );
+    expect(statusSummary(row({ status: "outcome", outcome: "accepted" }))).toBe("You applied and were accepted.");
+    expect(statusSummary(row({ status: "outcome", outcome: "expired" }))).toBe("It expired before you applied.");
+    expect(statusSummary(row({ status: "researched", assessment: null }))).toBe(
+      "Researched, not scored. Nothing done yet.",
+    );
   });
 });
 
@@ -163,6 +208,26 @@ describe("Telegram: /find and already seen", () => {
     expect(formatRunResult([], "", NOW, [card])).toHaveLength(1);
     expect(formatRunResult([], "", NOW, [card])[0]!.text).toMatch(/^👀/);
     expect(formatRunResult([], "", NOW)[0]!.text).toMatch(/couldn't find/);
+  });
+
+  it("lists many seen items in one message that fits Telegram, with fields cut before escaping", () => {
+    const many = Array.from({ length: 12 }, (_, i) => ({
+      ...card,
+      id: `k${String(i).padStart(31, "0")}`,
+      title: "T".repeat(500),
+      organization: "O".repeat(200),
+      summary: "x".repeat(900),
+    }));
+    const site = "https://my-opportunity-ai.vercel.app";
+    const messages = formatRunResult([], site, NOW, many);
+    expect(messages).toHaveLength(1);
+    expect(messages[0]!.text.length).toBeLessThan(4096);
+    expect(messages[0]!.text).toMatch(/…and 4 more\.$/);
+    expect(messages[0]!.buttons).toHaveLength(5);
+    expect(formatFind("x", many.slice(0, 5), site).text.length).toBeLessThan(4096);
+    // Escaping happens after the cut, so an entity is never split.
+    const amp = formatSeen({ ...card, title: "&".repeat(500) }, "").text;
+    expect(amp).toContain("&amp;&amp;…</b>");
   });
 
   it("formats /find replies, including nothing found", () => {
