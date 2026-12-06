@@ -38,6 +38,16 @@ export const processRun = internalAction({
           }),
         finish: (result) =>
           Effect.tryPromise({ try: () => ctx.runMutation(internal.runs.finish, { runId, ...result }), catch: toError }),
+        scheduleNextBatch: (candidates, imageStorageId) =>
+          Effect.tryPromise({
+            try: () =>
+              ctx.runMutation(internal.runs.enqueueNextBatch, {
+                runId,
+                imageStorageId,
+                candidates: candidates.map((c) => ({ ...c, urls: [...c.urls] })),
+              }),
+            catch: toError,
+          }).pipe(Effect.asVoid),
       }),
     );
   },

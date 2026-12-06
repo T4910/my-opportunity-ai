@@ -340,7 +340,10 @@ describe("screenshots", () => {
     );
     expect(llm.calls[0]!.task).toBe("vision");
     expect(result.cards).toHaveLength(MAX_CANDIDATES);
-    expect(result.skipped).toEqual([`Scholarship ${MAX_CANDIDATES}`, `Scholarship ${MAX_CANDIDATES + 1}`]);
+    expect(result.skipped.map((c) => c.title)).toEqual([
+      `Scholarship ${MAX_CANDIDATES}`,
+      `Scholarship ${MAX_CANDIDATES + 1}`,
+    ]);
     expect(repo.saved.map((s) => s.draft.title)).not.toContain("Scholarship  0");
   });
 
@@ -398,11 +401,52 @@ describe("processIntakeRun", () => {
     finishedAt: null,
   } as never;
 
-  const io = (finished: Array<unknown>): RunIo => ({
+  const io = (finished: Array<unknown>, batches: Array<Array<string>> = []): RunIo => ({
     siteUrl: "https://app.example",
     storeImage: () => Effect.succeed("st1" as Id<"_storage">),
     readImage: () => Effect.succeed({ base64: "", mimeType: "image/png" }),
     finish: (result) => Effect.sync(() => void finished.push(result)),
+    scheduleNextBatch: (candidates) => Effect.sync(() => void batches.push(candidates.map((c) => c.title))),
+  });
+
+  const many = Array.from({ length: MAX_CANDIDATES + 2 }, (_, i) => ({
+    ...candidate,
+    title: `Scholarship ${i}`,
+    urls: [],
+  }));
+
+  it("queues what a long post had beyond the limit as the next batch, instead of asking to resend", async () => {
+    const notifier = Notifier.recording();
+    const batches: Array<Array<string>> = [];
+    // Research fails for all (nothing scripted), so each is saved unscored; enough to count them.
+    const llm = Llm.scripted({ extract: [{ isOpportunity: true, candidates: many }] });
+    await Effect.runPromise(
+      processIntakeRun(run, io([], batches)).pipe(
+        Effect.provide(Layer.mergeAll(notifier.layer, llm.layer, Web.fixtures({}).layer, memoryRepo().layer)),
+      ),
+    );
+    expect(batches).toEqual([[`Scholarship ${MAX_CANDIDATES}`, `Scholarship ${MAX_CANDIDATES + 1}`]]);
+    const last = notifier.sent.at(-1)!.message.text;
+    expect(last).toContain("I'll research these next");
+    expect(last).not.toContain("Send these separately");
+  });
+
+  it("researches a queued batch without reading the post again", async () => {
+    const notifier = Notifier.recording();
+    const llm = Llm.scripted({});
+    const batchRun = {
+      ...(run as object),
+      input: { text: "post", imageStorageId: null, telegramFileId: null, candidates: many.slice(0, 2) },
+    } as never;
+    const finished: Array<{ opportunityIds: Array<string> }> = [];
+    await Effect.runPromise(
+      processIntakeRun(batchRun, io(finished as Array<unknown>)).pipe(
+        Effect.provide(Layer.mergeAll(notifier.layer, llm.layer, Web.fixtures({}).layer, memoryRepo().layer)),
+      ),
+    );
+    expect(notifier.sent[0]!.message.text).toBe("⏳ Researching the next 2 from your earlier post.");
+    expect(llm.calls.filter((c) => c.task === "extract" || c.task === "vision")).toEqual([]);
+    expect(finished[0]!.opportunityIds).toHaveLength(2);
   });
 
   it("says it started, then sends results", async () => {

@@ -10,6 +10,7 @@ import type { Doc, Id } from "../_generated/dataModel";
 import { formatRunResult, type OutgoingMessage } from "../model/telegram";
 import { escapeHtml, truncate } from "../model/text";
 import { Notifier } from "../services/Notifier";
+import type { Candidate } from "../model/schemas";
 import { MAX_CANDIDATES, attemptsOf, runIntake } from "./intake";
 
 /** Gemini accepts up to 20 MB inline; keep a margin for base64 and the prompt. */
@@ -31,6 +32,11 @@ export type RunIo = {
     /** True when trying again can't help (e.g. the image is too large), so it isn't retried. */
     permanent?: boolean;
   }): Effect.Effect<void, Error>;
+  /** Queues what a long post had beyond MAX_CANDIDATES as the next run (runs.ts NEXT_BATCH_DELAY_MS). */
+  scheduleNextBatch(
+    candidates: ReadonlyArray<Candidate>,
+    imageStorageId: Id<"_storage"> | null,
+  ): Effect.Effect<void, Error>;
 };
 
 /** Button that retries everything waiting (see failures.ts). */
@@ -49,16 +55,22 @@ export const processIntakeRun = Effect.fn("processIntakeRun")(function* (run: Do
       ? Effect.void
       : notifier.send(chatId, message).pipe(Effect.catch((e) => Effect.logError(`telegram send failed: ${e.message}`)));
 
+  const batch = run.input.candidates ?? [];
   const work = Effect.gen(function* () {
-    yield* notify(STARTED_MESSAGE);
+    yield* notify(
+      batch.length
+        ? { text: `⏳ Researching the next ${batch.length} from your earlier post.`, buttons: [] }
+        : STARTED_MESSAGE,
+    );
 
     let image: { base64: string; mimeType: string } | null = null;
     let imageStorageId = run.input.imageStorageId;
-    if (run.input.telegramFileId) {
+    // The next batch of a long post already has its candidates; the image isn't read again.
+    if (batch.length === 0 && run.input.telegramFileId) {
       const file = yield* notifier.downloadFile(run.input.telegramFileId, MAX_IMAGE_BYTES);
       imageStorageId = yield* io.storeImage(file.bytes, file.mimeType);
       image = { base64: file.base64, mimeType: file.mimeType };
-    } else if (imageStorageId) {
+    } else if (batch.length === 0 && imageStorageId) {
       image = yield* io.readImage(imageStorageId);
       if ((image.base64.length * 3) / 4 > MAX_IMAGE_BYTES) return yield* Effect.fail(new Error(TOO_LARGE));
     }
@@ -71,6 +83,7 @@ export const processIntakeRun = Effect.fn("processIntakeRun")(function* (run: Do
       telegramChatId: chatId,
       forceResearch: run.input.forceResearch ?? false,
       ...(run.input.targetId ? { targetId: run.input.targetId } : {}),
+      ...(batch.length ? { candidates: batch } : {}),
     });
     yield* io.finish({
       status: "done",
@@ -93,8 +106,15 @@ export const processIntakeRun = Effect.fn("processIntakeRun")(function* (run: Do
       });
     }
     if (result.skipped.length) {
+      const titles = escapeHtml(truncate(result.skipped.map((c) => c.title).join("\n"), 800));
+      const scheduled = yield* io.scheduleNextBatch(result.skipped, imageStorageId).pipe(
+        Effect.as(true),
+        Effect.catch((e) => Effect.logError(`could not queue the next batch: ${e.message}`).pipe(Effect.as(false))),
+      );
       yield* notify({
-        text: `ℹ️ ${result.skipped.length} more in that post weren't researched (I do ${MAX_CANDIDATES} at a time). Send these separately:\n${escapeHtml(truncate(result.skipped.join("\n"), 800))}`,
+        text: scheduled
+          ? `ℹ️ That post had ${result.skipped.length} more (I research ${MAX_CANDIDATES} at a time). I'll research these next, in a couple of minutes:\n${titles}`
+          : `ℹ️ ${result.skipped.length} more in that post weren't researched (I do ${MAX_CANDIDATES} at a time). Send these separately:\n${titles}`,
         buttons: [],
       });
     }
