@@ -86,6 +86,16 @@ const opportunityDraft = {
   statusChangedAt: 1,
 };
 
+const assessmentFixture = {
+  score: 80,
+  verdict: "strong" as const,
+  reasons: [],
+  requirements: [],
+  referral: "no" as const,
+  suggestedTrack: null,
+  assessedAt: 1,
+};
+
 describe("owner auth", () => {
   it("rejects missing, wrong and expired sessions", async () => {
     const t = convexTest(schema, modules);
@@ -136,6 +146,43 @@ describe("opportunities", () => {
     const row = await t.run((ctx) => ctx.db.get(id));
     expect(row?.status).toBe("applied");
     expect(row?.sources).toEqual(["https://o.org/a", "https://o.org/b"]);
+  });
+
+  it("keeps every message that triggered research, oldest first, with image links", async () => {
+    const t = convexTest(schema, modules);
+    const sessionToken = await withSession(t);
+    const imageStorageId = await t.run((ctx) => ctx.storage.store(new Blob(["png"], { type: "image/png" })));
+    const first = { source: "telegram" as const, text: "Look at this", imageStorageId, receivedAt: 10 };
+    const id = await t.mutation(internal.opportunities.saveFromPipeline, {
+      draft: { ...opportunityDraft, intake: first },
+    });
+    // The same message again (a retry) is not recorded twice.
+    await t.mutation(internal.opportunities.saveFromPipeline, {
+      draft: { ...opportunityDraft, intake: { ...first, receivedAt: 20 } },
+    });
+    await t.mutation(internal.opportunities.saveFromPipeline, {
+      draft: {
+        ...opportunityDraft,
+        intake: { source: "web", text: "https://o.org/job", imageStorageId: null, receivedAt: 30 },
+      },
+    });
+    const o = await t.query(api.opportunities.get, { sessionToken, id });
+    expect(o?.origins.map(({ imageUrl, ...rest }) => ({ ...rest, hasImage: imageUrl !== null }))).toEqual([
+      { source: "telegram", text: "Look at this", receivedAt: 10, hasImage: true },
+      { source: "web", text: "https://o.org/job", receivedAt: 30, hasImage: false },
+    ]);
+  });
+
+  it("records a new message even when its re-research fails", async () => {
+    const t = convexTest(schema, modules);
+    const sessionToken = await withSession(t);
+    const assessed = { ...opportunityDraft, assessment: assessmentFixture };
+    const id = await t.mutation(internal.opportunities.saveFromPipeline, { draft: assessed });
+    await t.mutation(internal.opportunities.saveFromPipeline, {
+      draft: { ...opportunityDraft, intake: { source: "telegram", text: "again", imageStorageId: null } },
+    });
+    const o = await t.query(api.opportunities.get, { sessionToken, id });
+    expect(o?.origins.map((x) => x.text)).toEqual(["", "again"]);
   });
 });
 

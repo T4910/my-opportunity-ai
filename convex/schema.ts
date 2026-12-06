@@ -73,6 +73,15 @@ export const applyField = v.object({
 
 export const intakeSource = v.union(v.literal("telegram"), v.literal("web"), v.literal("discovery"), v.literal("chat"));
 
+/** The message (text and/or screenshot) that started research on an opportunity. */
+export const intake = v.object({
+  source: intakeSource,
+  text: v.string(),
+  imageStorageId: v.union(v.id("_storage"), v.null()),
+  /** When it arrived; missing on opportunities saved before this was recorded. */
+  receivedAt: v.optional(v.number()),
+});
+
 export const documentKind = v.union(
   v.literal("cv"),
   v.literal("transcript"),
@@ -280,11 +289,9 @@ export default defineSchema({
     sources: v.array(v.string()),
     unverifiedFields: v.optional(v.array(reportField)),
     dedupeKey: v.string(),
-    intake: v.object({
-      source: intakeSource,
-      text: v.string(),
-      imageStorageId: v.union(v.id("_storage"), v.null()),
-    }),
+    intake,
+    /** Messages that started earlier research on the same opportunity, oldest first. */
+    earlierIntakes: v.optional(v.array(intake)),
     applySheet: v.array(applyField),
     prefilledFormUrl: v.union(v.string(), v.null()),
     gmailDraftId: v.union(v.string(), v.null()),
