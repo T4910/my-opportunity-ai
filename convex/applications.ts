@@ -2,6 +2,7 @@
  * Data access for preparing applications (see pipeline/apply.ts) and the
  * entry points that start a preparation from the web app or Telegram.
  */
+import { chooseCoverLetter } from "./model/apply";
 import { ConvexError, v } from "convex/values";
 import { internalMutation, internalQuery, type MutationCtx } from "./_generated/server";
 import { internal } from "./_generated/api";
@@ -48,6 +49,11 @@ export const context = internalQuery({
       profile: compileProfile({ profile, documents, stories, sources }),
       styleTraits: profile.styleTraits,
       samples: samples.map((s) => s.text),
+      coverLetter: (() => {
+        const letters = documents.filter((d): d is typeof d & { text: string } => d.kind === "coverLetter" && !!d.text);
+        const chosen = chooseCoverLetter(letters, o.kind);
+        return chosen ? { title: chosen.title, text: chosen.text } : null;
+      })(),
       documents: documents.map((d) => ({
         id: d._id,
         kind: d.kind,

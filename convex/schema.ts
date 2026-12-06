@@ -140,6 +140,17 @@ export const intake = v.object({
 });
 
 /** One opportunity read from a message (model/schemas.ts `Candidate`). */
+export const chatAttachment = v.object({
+  storageId: v.id("_storage"),
+  name: v.string(),
+  mimeType: v.string(),
+  size: v.number(),
+  /** Null until read; then the file's text (or a description of an image). */
+  text: v.union(v.string(), v.null()),
+  /** Why it couldn't be read, when it couldn't. */
+  error: v.union(v.string(), v.null()),
+});
+
 export const candidate = v.object({
   title: v.string(),
   organization: v.string(),
@@ -172,6 +183,8 @@ export const documentKind = v.union(
   v.literal("degree"),
   v.literal("certificate"),
   v.literal("referenceLetter"),
+  /** A cover letter of the owner's; `track` holds the opportunity kind it's for (null: any). */
+  v.literal("coverLetter"),
   v.literal("project"),
   v.literal("paper"),
   v.literal("nysc"),
@@ -556,6 +569,8 @@ export default defineSchema({
     error: v.union(v.string(), v.null()),
     /** Writing-check findings left after rewriting (see model/unslop.ts). */
     flags: v.optional(v.array(v.string())),
+    /** Files sent with a user message. `text` is what was read from it (once), for the model. */
+    attachments: v.optional(v.array(chatAttachment)),
   })
     .index("by_thread", ["threadId"])
     .index("by_pending", ["pending"]),

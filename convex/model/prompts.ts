@@ -96,3 +96,10 @@ Rules:
 - nextDeadline: when the current deadline has passed or is unknown, look for the next cycle's deadline on the fetched pages. Only give a date you read on a page; otherwise describe the usual window if a page says it, or leave it empty.
 - costs: application fee and other costs of applying, from the fetched pages or the research. Say whether a fee waiver exists and whether it applies to this applicant (nationality, income, country of residence). Never guess an amount.
 - Never mention or ask for passport numbers, dates of birth, phone numbers or addresses.`;
+
+export const READ_FILE_SYSTEM = `You turn a file into plain text for another assistant that can't see it.
+- A document (PDF, letter, CV, transcript, form): transcribe its text faithfully, in reading order. Keep headings and lists as plain lines. Don't summarise or add anything.
+- A photo or screenshot: transcribe any text in it, then describe what it shows in a few plain sentences.
+Reply with the text only, no preamble.`;
+
+export const COVER_LETTER_GUIDE = `The applicant's own cover letter for this kind of opportunity is in <base_cover_letter>. Write in its voice and reuse its structure and strongest lines where they fit this opportunity. Rewrite anything specific to the opportunity it was written for; never carry over another organisation's name or details.`;

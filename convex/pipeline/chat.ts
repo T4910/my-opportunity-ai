@@ -21,7 +21,10 @@ import { StoreError } from "../services/errors";
 import { Llm, type LlmMessage } from "../services/Llm";
 import { UsageSink, type UsageRecord } from "../services/Usage";
 import { Web } from "../services/Web";
+import { toBase64 } from "../lib/crypto";
 import { polish } from "./apply";
+import { readFile, type FileData } from "./readFile";
+import { attachmentBlock } from "../model/files";
 
 /** Messages after the summary that are sent verbatim. */
 export const HISTORY_LIMIT = 24;
@@ -32,11 +35,20 @@ export const KEEP_AFTER_COMPACT = 6;
 const PAGE_CHARS = 8_000;
 const MAX_MEMORY = 3;
 
+export type ChatAttachment = {
+  storageId: Id<"_storage">;
+  name: string;
+  mimeType: string;
+  text: string | null;
+  error: string | null;
+};
+
 export type ChatHistoryMessage = {
   id: Id<"chatMessages">;
   role: "user" | "assistant";
   content: string;
   createdAt: number;
+  attachments: ReadonlyArray<ChatAttachment>;
 };
 
 export type ChatContext = {
@@ -74,9 +86,17 @@ export class ChatRepo extends Context.Service<
       expectedThrough: number | null,
     ): Effect.Effect<boolean, StoreError>;
     addUsage(threadId: Id<"chatThreads">, records: ReadonlyArray<UsageRecord>): Effect.Effect<void, StoreError>;
+    /** An attachment's bytes, base64. */
+    fileData(attachment: ChatAttachment): Effect.Effect<FileData, StoreError>;
+    /** Keeps what was read from an attachment, so it is read once. */
+    saveAttachmentText(
+      messageId: Id<"chatMessages">,
+      storageId: Id<"_storage">,
+      result: { text: string | null; error: string | null },
+    ): Effect.Effect<void, StoreError>;
   }
 >()("opportunitist/pipeline/ChatRepo") {
-  static fromActionCtx(ctx: Pick<ActionCtx, "runQuery" | "runMutation">): Layer.Layer<ChatRepo> {
+  static fromActionCtx(ctx: Pick<ActionCtx, "runQuery" | "runMutation" | "storage">): Layer.Layer<ChatRepo> {
     const call = <A>(label: string, f: () => Promise<A>): Effect.Effect<A, StoreError> =>
       Effect.tryPromise({ try: f, catch: (cause) => new StoreError({ message: `${label} failed`, cause }) });
     return Layer.succeed(
@@ -96,6 +116,16 @@ export class ChatRepo extends Context.Service<
           ),
         addUsage: (threadId, records) =>
           call<null>("addUsage", () => ctx.runMutation(internal.chat.addUsage, { threadId, records: [...records] })),
+        fileData: (a) =>
+          call<FileData>("fileData", async () => {
+            const blob = await ctx.storage.get(a.storageId);
+            if (!blob) throw new Error(`${a.name} is no longer stored`);
+            return { name: a.name, mimeType: a.mimeType, base64: toBase64(new Uint8Array(await blob.arrayBuffer())) };
+          }),
+        saveAttachmentText: (messageId, storageId, result) =>
+          call<null>("saveAttachmentText", () =>
+            ctx.runMutation(internal.chat.saveAttachmentText, { messageId, storageId, ...result }),
+          ),
       }),
     );
   }
@@ -115,6 +145,30 @@ function systemPrompt(c: ChatContext): string {
     .filter(Boolean)
     .join("\n\n");
 }
+
+/** Reads the attachments not read yet (normally just the latest message's), keeping the result. */
+const readAttachments = Effect.fn("readAttachments")(function* (messages: ReadonlyArray<ChatHistoryMessage>) {
+  const repo = yield* ChatRepo;
+  return yield* Effect.forEach(messages, (m) =>
+    Effect.gen(function* () {
+      const attachments = yield* Effect.forEach(
+        m.attachments,
+        (a) =>
+          a.text !== null || a.error !== null
+            ? Effect.succeed(a)
+            : repo.fileData(a).pipe(
+                Effect.flatMap(readFile),
+                Effect.map((text) => ({ text, error: null })),
+                Effect.catch((e) => Effect.succeed({ text: null, error: truncate(e.message, 200) })),
+                Effect.tap((result) => repo.saveAttachmentText(m.id, a.storageId, result).pipe(Effect.ignore)),
+                Effect.map((result) => ({ ...a, ...result })),
+              ),
+        { concurrency: 2 },
+      );
+      return { ...m, attachments };
+    }),
+  );
+});
 
 /** Reads the first link in the latest user message, if any, so the model can discuss it. */
 const linkedPage = Effect.fn("linkedPage")(function* (text: string) {
@@ -161,14 +215,16 @@ export const replyInThread = Effect.fn("replyInThread")(function* (
 
   const work = Effect.gen(function* () {
     const c = yield* repo.context(threadId);
-    const history = c.messages.slice(-HISTORY_LIMIT);
+    const history = yield* readAttachments(c.messages.slice(-HISTORY_LIMIT));
     const last = history.at(-1);
     const page = last?.role === "user" ? yield* linkedPage(last.content) : null;
     const messages: Array<LlmMessage> = history.map((m, i) => ({
       role: m.role,
-      content: [redactSensitive(m.content, c.placeholders), i === history.length - 1 && page ? `\n\n${page}` : ""].join(
-        "",
-      ),
+      content: [
+        redactSensitive(m.content || "(sent files only)", c.placeholders),
+        ...m.attachments.map((a) => `\n\n${redactSensitive(attachmentBlock(a), c.placeholders)}`),
+        i === history.length - 1 && page ? `\n\n${page}` : "",
+      ].join(""),
     }));
 
     const reply = yield* llm.structured("chat", ChatReply, { system: systemPrompt(c), messages });

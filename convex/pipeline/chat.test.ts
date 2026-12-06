@@ -16,11 +16,17 @@ const THREAD = "t1" as Id<"chatThreads">;
 const PENDING = "m-pending" as Id<"chatMessages">;
 const PHONE = "+2348012345678";
 
-const message = (i: number, role: "user" | "assistant", content: string) => ({
+const message = (
+  i: number,
+  role: "user" | "assistant",
+  content: string,
+  attachments: ChatContext["messages"][number]["attachments"] = [],
+) => ({
   id: `m${i}` as Id<"chatMessages">,
   role,
   content,
   createdAt: i,
+  attachments,
 });
 
 function memoryRepo(messages: ChatContext["messages"], summary: string | null = null) {
@@ -28,6 +34,7 @@ function memoryRepo(messages: ChatContext["messages"], summary: string | null = 
     replies: [] as Array<{ id: string; content: string; flags: Array<string>; error: string | null }>,
     suggestions: [] as Array<NewSuggestion>,
     summaries: [] as Array<{ summary: string; through: number }>,
+    read: [] as Array<{ storageId: string; text: string | null; error: string | null }>,
   };
   const layer = Layer.succeed(
     ChatRepo,
@@ -49,6 +56,9 @@ function memoryRepo(messages: ChatContext["messages"], summary: string | null = 
           return suggestions.map((s, i) => ({ id: `s${i}`, summary: s.summary }));
         }),
       addUsage: () => Effect.void,
+      fileData: (a) =>
+        Effect.succeed({ name: a.name, mimeType: a.mimeType, base64: btoa("IELTS Academic: overall 7.5") }),
+      saveAttachmentText: (_m, storageId, result) => Effect.sync(() => void state.read.push({ storageId, ...result })),
       saveSummary: (_t, s, through) =>
         Effect.sync(() => {
           state.summaries.push({ summary: s, through });
@@ -61,6 +71,52 @@ function memoryRepo(messages: ChatContext["messages"], summary: string | null = 
 
 const layers = (repo: ReturnType<typeof memoryRepo>, llm: ReturnType<typeof Llm.scripted>, web = Web.fixtures({})) =>
   Layer.mergeAll(repo.layer, llm.layer, web.layer);
+
+describe("attachments", () => {
+  const file = (name: string, mimeType: string) => ({
+    storageId: `st-${name}` as Id<"_storage">,
+    name,
+    mimeType,
+    text: null,
+    error: null,
+  });
+
+  it("reads a new file once and shows it to the model inside the message", async () => {
+    const repo = memoryRepo([message(1, "user", "Does this score qualify?", [file("ielts.txt", "text/plain")])]);
+    const llm = Llm.scripted({ chat: [{ reply: "Yes.", isWriting: false, memory: [] }] });
+    await Effect.runPromise(replyInThread(THREAD, PENDING).pipe(Effect.provide(layers(repo, llm))));
+    expect(repo.state.read).toEqual([{ storageId: "st-ielts.txt", text: "IELTS Academic: overall 7.5", error: null }]);
+    const sent = String(llm.calls[0]!.request.messages[0]!.content);
+    expect(sent).toContain(
+      'Does this score qualify?\n\n<attachment name="ielts.txt">\nIELTS Academic: overall 7.5\n</attachment>',
+    );
+  });
+
+  it("reads images through the vision chain and says when a file couldn't be read", async () => {
+    const already = { ...file("old.pdf", "application/pdf"), text: "Old letter", error: null };
+    const repo = memoryRepo([
+      message(1, "user", "", [already]),
+      message(2, "assistant", "Got it."),
+      message(3, "user", "And this?", [file("photo.png", "image/png"), file("scan.pdf", "application/pdf")]),
+    ]);
+    // The photo is described; the PDF read fails (nothing left in the vision script).
+    const llm = Llm.scripted({
+      vision: ["A transcript showing a First Class."],
+      chat: [{ reply: "Nice.", isWriting: false, memory: [] }],
+    });
+    await Effect.runPromise(replyInThread(THREAD, PENDING).pipe(Effect.provide(layers(repo, llm))));
+    expect(llm.calls.filter((c) => c.task === "vision")).toHaveLength(2);
+    expect(repo.state.read.map((r) => [r.storageId, r.text !== null])).toEqual([
+      ["st-photo.png", true],
+      ["st-scan.pdf", false],
+    ]);
+    const chat = llm.calls.find((c) => c.task === "chat")!;
+    const contents = chat.request.messages.map((m) => String(m.content));
+    expect(contents[0]).toBe('(sent files only)\n\n<attachment name="old.pdf">\nOld letter\n</attachment>');
+    expect(contents[2]).toContain("A transcript showing a First Class.");
+    expect(contents[2]).toContain('<attachment name="scan.pdf">(could not be read');
+  });
+});
 
 describe("replyInThread", () => {
   it("replies with context, redacts sensitive values and keeps only valid memory", async () => {

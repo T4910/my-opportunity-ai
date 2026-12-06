@@ -103,3 +103,40 @@ export function chooseAttachments(
   }
   return { chosen, missing, unmatched };
 }
+
+// ---- cover letters --------------------------------------------------------------
+
+type OpportunityKind = Doc<"opportunities">["kind"];
+
+/** Kinds close enough that one cover letter can stand in for another. */
+const FAMILY: Record<OpportunityKind, "study" | "work" | null> = {
+  masters: "study",
+  phd: "study",
+  scholarship: "study",
+  fellowship: "study",
+  research: "study",
+  grant: "study",
+  job: "work",
+  internship: "work",
+  conference: null,
+  other: null,
+};
+
+/**
+ * The owner's cover letter to build on: the one for this kind of opportunity
+ * (`track` holds the kind), else one for a close kind (a scholarship letter
+ * for a Masters), else one marked for any kind. A job letter is never used
+ * for a PhD.
+ */
+export function chooseCoverLetter<T extends { track: string | null }>(
+  letters: ReadonlyArray<T>,
+  kind: OpportunityKind,
+): T | null {
+  const family = FAMILY[kind];
+  return (
+    letters.find((l) => l.track === kind) ??
+    letters.find((l) => family !== null && l.track !== null && FAMILY[l.track as OpportunityKind] === family) ??
+    letters.find((l) => l.track === null) ??
+    null
+  );
+}
