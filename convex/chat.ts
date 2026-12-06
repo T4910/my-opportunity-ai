@@ -10,6 +10,7 @@ import { ownerMutation, ownerQuery } from "./lib/owner";
 import { parseMemoryPayload, profilePatch } from "./model/memory";
 import { fillPlaceholders, placeholderValues } from "./model/placeholders";
 import { compileProfile, emptyProfile } from "./model/profile";
+import { statusSummary } from "./model/lookup";
 import { formatDate } from "./model/telegram";
 import type { ChatContext } from "./pipeline/chat";
 import { loadProfile } from "./vault";
@@ -35,15 +36,17 @@ function storiesText(stories: ReadonlyArray<Doc<"stories">>): string {
     .join("\n\n");
 }
 
-const TRACKED = new Set(["captured", "researched", "assessed", "preparing", "applied", "interviewing"]);
-
+/**
+ * Every opportunity with where the owner stands ("You applied on…", "I told
+ * you you're ineligible…"), so the chat can answer "have I applied to X?".
+ */
 function opportunitiesText(rows: ReadonlyArray<Doc<"opportunities">>): string {
-  return rows
-    .filter((o) => TRACKED.has(o.status))
-    .slice(0, 40)
+  return [...rows]
+    .sort((a, b) => b.statusChangedAt - a.statusChangedAt)
+    .slice(0, 80)
     .map(
       (o) =>
-        `- ${o.title} — ${o.organization} [${o.status}${o.assessment ? `, ${o.assessment.score}/100` : ""}${o.deadline ? `, due ${formatDate(o.deadline)}` : ""}]`,
+        `- ${o.title}${o.organization ? ` — ${o.organization}` : ""}${o.deadline ? ` (due ${formatDate(o.deadline)})` : ""}: ${statusSummary(o)}`,
     )
     .join("\n");
 }

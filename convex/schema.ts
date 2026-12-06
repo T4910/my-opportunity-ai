@@ -421,6 +421,8 @@ export default defineSchema({
       text: v.string(),
       imageStorageId: v.union(v.id("_storage"), v.null()),
       telegramFileId: v.union(v.string(), v.null()),
+      /** Research even candidates already saved ("Research again"); otherwise the bot says it has seen them. */
+      forceResearch: v.optional(v.boolean()),
     }),
     telegramChatId: v.union(v.number(), v.null()),
     opportunityIds: v.array(v.id("opportunities")),

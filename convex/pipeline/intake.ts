@@ -19,7 +19,7 @@ import {
   verifyCitations,
 } from "../model/research";
 import { AssessmentOutput, Extraction, ResearchReport, type Candidate } from "../model/schemas";
-import type { OpportunityCard } from "../model/telegram";
+import type { OpportunityCard, SeenCard } from "../model/telegram";
 import { canonicalUrl, dedupeKey, extractUrls, parseDeadline, truncate } from "../model/text";
 import { StoreError } from "../services/errors";
 import { Llm, imagePart } from "../services/Llm";
@@ -40,6 +40,8 @@ export class IntakeRepo extends Context.Service<
     save(draft: OpportunityDraft, targetId?: Id<"opportunities">): Effect.Effect<Id<"opportunities">, StoreError>;
     /** Notes research that failed for a candidate saved unscored, so it is retried later. */
     recordResearchFailure(failure: ResearchFailure): Effect.Effect<void, StoreError>;
+    /** The saved opportunity this candidate already is, when research should not run again (model/lookup.ts). */
+    findSeen(candidate: Candidate): Effect.Effect<SeenCard | null, StoreError>;
   }
 >()("opportunitist/pipeline/IntakeRepo") {
   // Return types are spelled out to avoid a circular inference through `internal`.
@@ -64,6 +66,14 @@ export class IntakeRepo extends Context.Service<
               candidate: { ...failure.candidate, urls: [...failure.candidate.urls] },
             }),
           ).pipe(Effect.asVoid),
+        findSeen: (candidate) =>
+          call<SeenCard | null>("findSeen", () =>
+            ctx.runQuery(internal.opportunities.seenFor, {
+              title: candidate.title,
+              organization: candidate.organization,
+              urls: [...candidate.urls],
+            }),
+          ),
       }),
     );
   }
@@ -76,6 +86,8 @@ export type IntakeInput = {
   imageStorageId: Id<"_storage"> | null;
   /** Where a later retry reports back; null when the work came from the web or discovery. */
   telegramChatId?: number | null;
+  /** Research candidates even when they are already saved. */
+  forceResearch?: boolean;
 };
 
 export type ResearchFailure = {
@@ -100,6 +112,8 @@ export type IntakeResult = {
   failures: Array<string>;
   /** Candidates left out because the post listed more than MAX_CANDIDATES. */
   skipped: Array<string>;
+  /** Candidates already saved and decided on (or checked recently): not researched again. */
+  seen: Array<SeenCard>;
 };
 
 const fetchable = (url: string) => {
@@ -361,7 +375,7 @@ export const runIntake = Effect.fn("runIntake")(function* (input: IntakeInput) {
     messages: [{ role: "user", content }],
   });
   if (!extraction.isOpportunity || extraction.candidates.length === 0) {
-    return { cards: [], failures: [], skipped: [] } satisfies IntakeResult;
+    return { cards: [], failures: [], skipped: [], seen: [] } satisfies IntakeResult;
   }
 
   return yield* researchCandidates(extraction.candidates, input);
@@ -375,9 +389,20 @@ export const researchCandidates = Effect.fn("researchCandidates")(function* (
   found: ReadonlyArray<Candidate>,
   input: IntakeInput,
 ) {
+  const repo = yield* IntakeRepo;
   const unique = dedupeCandidates(found);
-  const candidates = unique.slice(0, MAX_CANDIDATES);
-  const skipped = unique.slice(MAX_CANDIDATES).map((c) => c.title);
+  // Already saved and decided on: say so instead of paying for research again.
+  const seen: Array<SeenCard> = [];
+  const fresh: Array<Candidate> = [];
+  for (const candidate of unique) {
+    const match = input.forceResearch
+      ? null
+      : yield* repo.findSeen(candidate).pipe(Effect.orElseSucceed(() => null));
+    if (match && !seen.some((s) => s.id === match.id)) seen.push(match);
+    else if (!match) fresh.push(candidate);
+  }
+  const candidates = fresh.slice(0, MAX_CANDIDATES);
+  const skipped = fresh.slice(MAX_CANDIDATES).map((c) => c.title);
   const failures: Array<string> = [];
   const cards = yield* Effect.forEach(
     candidates,
@@ -411,7 +436,7 @@ export const researchCandidates = Effect.fn("researchCandidates")(function* (
   );
   // Two candidates can still resolve to one saved opportunity (e.g. the same
   // official page); report it once.
-  const seen = new Set<string>();
-  const distinct = cards.filter((card) => !seen.has(card.id) && seen.add(card.id));
-  return { cards: distinct, failures, skipped } satisfies IntakeResult;
+  const reported = new Set<string>();
+  const distinct = cards.filter((card) => !reported.has(card.id) && reported.add(card.id));
+  return { cards: distinct, failures, skipped, seen } satisfies IntakeResult;
 });

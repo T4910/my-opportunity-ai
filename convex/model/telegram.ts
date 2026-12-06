@@ -34,6 +34,8 @@ export type Command =
   | { name: "start" | "help" | "due" | "list" | "providers" | "compact" | "memory" | "new" | "retry" | "errors" }
   /** `/chat <text>` forces the general chat, e.g. for a long message that looks like a post. */
   | { name: "chat"; text: string }
+  /** `/find <words>`: what I already know about saved opportunities matching the words. */
+  | { name: "find"; text: string }
   | { name: "skip" | "applied"; id: string }
   /** With an id, acts on that opportunity; without, lists the saved-for-later ones. */
   | { name: "later" | "review"; id: string | null };
@@ -47,6 +49,8 @@ export type Inbound =
 
 export type CallbackAction =
   | { kind: "skip" | "applied" | "draft" | "later" | "review"; opportunityId: string }
+  /** Research a saved opportunity again although it was already seen. */
+  | { kind: "research"; opportunityId: string }
   | { kind: "memory"; suggestionId: string; accept: boolean }
   /** Retry one failure, or every waiting one (`failureId` null). */
   | { kind: "retry"; failureId: string | null };
@@ -72,7 +76,7 @@ export function parseCommand(text: string): Command | null {
   const arg = match[2]?.trim() ?? "";
   if ((name === "skip" || name === "applied") && arg) return { name, id: arg };
   if (name === "later" || name === "review") return { name, id: arg || null };
-  if (name === "chat") return { name, text: arg };
+  if (name === "chat" || name === "find") return { name, text: arg };
   if (COMMANDS.has(name)) return { name } as Command;
   return null;
 }
@@ -82,6 +86,7 @@ export function parseCallback(data: string): CallbackAction | null {
   if (!id) return null;
   if (kind === "skip" || kind === "applied" || kind === "draft" || kind === "later") return { kind, opportunityId: id };
   if (kind === "rv") return { kind: "review", opportunityId: id };
+  if (kind === "rr") return { kind: "research", opportunityId: id };
   if (kind === "rt") return { kind: "retry", failureId: id === "all" ? null : id };
   if (kind === "mem" && (extra === "y" || extra === "n"))
     return { kind: "memory", suggestionId: id, accept: extra === "y" };
@@ -224,11 +229,54 @@ export function opportunityButtons(id: string): Array<Array<InlineButton>> {
   ];
 }
 
+/** A saved opportunity a new post matched, with where the owner stands (model/lookup.ts). */
+export type SeenCard = {
+  id: string;
+  title: string;
+  organization: string;
+  /** One sentence: "You applied on 3 Mar 2026.", "I told you you're ineligible (…)." */
+  summary: string;
+  /** Decided on (applied, skipped, later…) or ineligible: no "save for later" button. */
+  settled: boolean;
+};
+
+const seenTitle = (c: SeenCard) =>
+  `<b>${escapeHtml(c.title)}</b>${c.organization ? ` — ${escapeHtml(c.organization)}` : ""}`;
+
+/** "You've already seen this", with a button to research it again anyway. */
+export function formatSeen(card: SeenCard, siteUrl: string): OutgoingMessage {
+  const buttons: Array<InlineButton> = [{ text: "🔄 Research again", callback_data: `rr:${card.id}` }];
+  if (!card.settled) buttons.push({ text: "🗓 Save for later", callback_data: `later:${card.id}` });
+  return {
+    text: `👀 You've already seen this: ${seenTitle(card)}\n${escapeHtml(card.summary)}${actionLinks(siteUrl, card.id, ["open"])}`,
+    buttons: [buttons],
+  };
+}
+
+/** The reply to `/find <words>`. */
+export function formatFind(query: string, matches: ReadonlyArray<SeenCard>, siteUrl: string): OutgoingMessage {
+  const q = escapeHtml(truncate(query, 80));
+  if (!query) return { text: "Tell me what to look for, e.g. <code>/find chevening</code>.", buttons: [] };
+  if (matches.length === 0)
+    return {
+      text: `Nothing saved matches “${q}”. Send me the post or link and I'll research it.`,
+      buttons: [],
+    };
+  const lines = matches.map(
+    (c) => `${seenTitle(c)}\n${escapeHtml(c.summary)}${siteUrl ? ` ${actionLink(siteUrl, c.id)}` : ""}`,
+  );
+  const head = matches.length === 1 ? `🔎 Found 1 match for “${q}”` : `🔎 Found ${matches.length} matches for “${q}”`;
+  return { text: `${head}\n\n${lines.join("\n\n")}`, buttons: [] };
+}
+
 export function formatRunResult(
   cards: ReadonlyArray<OpportunityCard>,
   siteUrl: string,
   now: number,
+  seen: ReadonlyArray<SeenCard> = [],
 ): Array<OutgoingMessage> {
+  const seenMessages = seen.map((card) => formatSeen(card, siteUrl));
+  if (cards.length === 0 && seenMessages.length) return seenMessages;
   if (cards.length === 0) {
     return [
       { text: "I couldn't find an opportunity in that. Send the post text, a link or a screenshot.", buttons: [] },
@@ -248,7 +296,7 @@ export function formatRunResult(
     );
     messages.push({ text: `<b>Not eligible (${ineligible.length})</b>\n${lines.join("\n")}`, buttons: [] });
   }
-  return messages;
+  return [...seenMessages, ...messages];
 }
 
 export function formatCard(card: OpportunityCard, now: number): string {
@@ -393,6 +441,7 @@ export const HELP_TEXT = [
   "/list — open opportunities",
   "/later — saved for later · /later &lt;id&gt; — save one for later",
   "/review — review a saved one now · /review &lt;id&gt;",
+  "/find &lt;words&gt; — have I seen it? Applied, skipped, ineligible…",
   "/skip &lt;id&gt; · /applied &lt;id&gt;",
   "/providers — which models are cooling down",
   "/chat &lt;text&gt; — send to the chat even if it looks like a post",

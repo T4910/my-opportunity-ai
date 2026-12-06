@@ -14,6 +14,7 @@ import {
   deadlineLabel,
   formatErrorLog,
   formatFailures,
+  formatFind,
   formatMemorySuggestion,
   parseUpdate,
   type Command,
@@ -162,6 +163,12 @@ const handleCommand = (ctx: ActionCtx, chatId: number, command: Command) =>
       case "skip":
       case "applied":
         return yield* actOn(ctx, chatId, command.name, command.id);
+      case "find": {
+        const matches = command.text
+          ? yield* call(() => ctx.runQuery(internal.opportunities.lookup, { query: command.text }))
+          : [];
+        return yield* notifier.send(chatId, formatFind(command.text, matches, siteUrl()));
+      }
       case "chat":
         if (!command.text) {
           return yield* notifier.send(chatId, {
@@ -237,6 +244,15 @@ export const handleUpdate = internalAction({
                 ctx.runMutation(internal.applications.prepareFromTelegram, { id, chatId: inbound.chatId }),
               );
               return yield* notifier.answerCallback(inbound.callbackId, "Preparing…");
+            }
+            if (action.kind === "research") {
+              const again = yield* call(() =>
+                ctx.runMutation(internal.opportunities.researchAgain, { id, telegramChatId: inbound.chatId }),
+              );
+              return yield* notifier.answerCallback(
+                inbound.callbackId,
+                again ? `🔄 Researching ${truncate(again.title, 60)} again…` : "That opportunity no longer exists.",
+              );
             }
             if (action.kind === "review") {
               const { started } = yield* call(() =>

@@ -10,9 +10,13 @@ import { Store } from "../services/Store";
 import { Web } from "../services/Web";
 import { dedupeCandidates } from "../model/research";
 import { IntakeRepo, MAX_CANDIDATES, researchAgain, runIntake, type ResearchFailure } from "./intake";
+import type { SeenCard } from "../model/telegram";
 import { STARTED_MESSAGE, processIntakeRun, type RunIo } from "./intakeRun";
 
-function memoryRepo(profile = "# Applicant profile\nName: Tobi\nFirst Class BSc Computer Science") {
+function memoryRepo(
+  profile = "# Applicant profile\nName: Tobi\nFirst Class BSc Computer Science",
+  known: ReadonlyArray<SeenCard> = [],
+) {
   const saved: Array<{ id: Id<"opportunities">; draft: OpportunityDraft }> = [];
   const researchFailures: Array<ResearchFailure> = [];
   const layer = Layer.succeed(
@@ -20,6 +24,7 @@ function memoryRepo(profile = "# Applicant profile\nName: Tobi\nFirst Class BSc 
     IntakeRepo.of({
       profileContext: () => Effect.succeed({ compiled: profile, tracks: ["frontend", "research"] }),
       recordResearchFailure: (failure) => Effect.sync(() => void researchFailures.push(failure)),
+      findSeen: (c) => Effect.succeed(known.find((k) => k.title === c.title) ?? null),
       save: (draft, targetId) =>
         Effect.sync(() => {
           const row = saved.find((s) => (targetId ? s.id === targetId : s.draft.dedupeKey === draft.dedupeKey));
@@ -216,6 +221,45 @@ describe("runIntake", () => {
     await Effect.runPromise(runIntake(input).pipe(Effect.provide(layer)));
     expect(repo.saved).toHaveLength(1);
     expect(repo.saved[0]!.draft.assessment?.score).toBe(61);
+  });
+});
+
+describe("already seen", () => {
+  const known: SeenCard = {
+    id: "opp9",
+    title: candidate.title,
+    organization: candidate.organization,
+    summary: "You applied on 3 Mar 2026.",
+    settled: true,
+  };
+  const input = { text: "Funded MSc AI at Edinburgh!", image: null, source: "telegram" as const, imageStorageId: null };
+
+  it("reports a saved, decided-on opportunity instead of researching it again", async () => {
+    const llm = Llm.scripted({ extract: [{ isOpportunity: true, candidates: [candidate] }] });
+    const web = webFixtures();
+    const repo = memoryRepo(undefined, [known]);
+    const result = await Effect.runPromise(
+      runIntake(input).pipe(Effect.provide(Layer.mergeAll(llm.layer, web.layer, repo.layer))),
+    );
+    expect(result.seen).toEqual([known]);
+    expect(result.cards).toEqual([]);
+    expect(web.log.searches).toEqual([]);
+    expect(llm.calls).toHaveLength(1);
+  });
+
+  it("researches it anyway when asked to research again", async () => {
+    const llm = Llm.scripted({
+      extract: [{ isOpportunity: true, candidates: [candidate] }, assessmentReply(70)],
+      research: [researchReply],
+    });
+    const repo = memoryRepo(undefined, [known]);
+    const result = await Effect.runPromise(
+      runIntake({ ...input, forceResearch: true }).pipe(
+        Effect.provide(Layer.mergeAll(llm.layer, webFixtures().layer, repo.layer)),
+      ),
+    );
+    expect(result.seen).toEqual([]);
+    expect(result.cards).toHaveLength(1);
   });
 });
 

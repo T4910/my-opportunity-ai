@@ -14,6 +14,9 @@ import {
 } from "./schema";
 import { canonicalUrl } from "./model/text";
 import { resolveFailure } from "./failures";
+import { enqueueIntake } from "./runs";
+import { findSeen, isSettled, searchOpportunities, skipResearchFor, statusSummary } from "./model/lookup";
+import type { SeenCard } from "./model/telegram";
 
 /** What the pipeline produces for one opportunity. */
 export const opportunityDraft = v.object({
@@ -255,5 +258,54 @@ export const openSummary = internalQuery({
         deadlineText: o.deadlineText,
         score: o.assessment?.score ?? null,
       }));
+  },
+});
+
+// ---- "have I seen this?" (model/lookup.ts) -----------------------------------
+
+const toSeenCard = (o: Doc<"opportunities">): SeenCard => ({
+  id: o._id,
+  title: o.title,
+  organization: o.organization,
+  summary: statusSummary(o),
+  settled: isSettled(o),
+});
+
+/** The saved opportunity a new candidate already is, when it shouldn't be researched again. */
+export const seenFor = internalQuery({
+  args: { title: v.string(), organization: v.string(), urls: v.array(v.string()) },
+  handler: async (ctx, candidate): Promise<SeenCard | null> => {
+    const rows = await ctx.db.query("opportunities").collect();
+    const match = findSeen(candidate, rows);
+    return match && skipResearchFor(match, Date.now()) ? toSeenCard(match) : null;
+  },
+});
+
+/** `/find <words>` in Telegram: saved opportunities matching the words, with where the owner stands. */
+export const lookup = internalQuery({
+  args: { query: v.string() },
+  handler: async (ctx, { query }): Promise<Array<SeenCard>> => {
+    const rows = await ctx.db.query("opportunities").collect();
+    return searchOpportunities(query, rows).map(toSeenCard);
+  },
+});
+
+/** "Research again" on an already-seen opportunity: a new intake run from its saved post. */
+export const researchAgain = internalMutation({
+  args: { id: v.id("opportunities"), telegramChatId: v.union(v.number(), v.null()) },
+  handler: async (ctx, { id, telegramChatId }) => {
+    const o = await ctx.db.get(id);
+    if (!o) return null;
+    const link = o.officialUrl ?? o.applyMethod.url;
+    const text = o.intake.text.trim() || [o.title, o.organization, link].filter(Boolean).join("\n");
+    await enqueueIntake(ctx, {
+      source: "telegram",
+      text: link && !text.includes(link) ? `${text}\n${link}` : text,
+      telegramChatId,
+      telegramFileId: null,
+      imageStorageId: o.intake.imageStorageId,
+      forceResearch: true,
+    });
+    return { title: o.title };
   },
 });

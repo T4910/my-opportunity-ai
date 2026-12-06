@@ -70,6 +70,7 @@ function memoryRepo() {
           return `opp${saved.length}` as Id<"opportunities">;
         }),
       recordResearchFailure: () => Effect.void,
+      findSeen: () => Effect.succeed(null),
     }),
   );
   return { layer, saved };
@@ -127,6 +128,7 @@ describe("discovery budget", () => {
         profileContext: () => Effect.succeed({ compiled: "", tracks: [] }),
         save: () => Effect.fail(new StoreError({ message: "db down", cause: null })),
         recordResearchFailure: () => Effect.void,
+        findSeen: () => Effect.succeed(null),
       }),
     );
     let charged = 0;

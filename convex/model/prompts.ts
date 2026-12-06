@@ -72,6 +72,7 @@ Help with anything: drafting a recommendation letter they were asked to write th
 Rules:
 - Ground every claim about the applicant in the profile or stories. If something is missing, ask for it instead of inventing it.
 - Keep replies short unless asked for a long piece of writing.
+- When asked whether they've seen, applied to or skipped something, answer from the opportunities list, which says where they stand with each one. If it isn't there, say so and suggest /find or sending the post.
 - When the user tells you a new fact about themselves worth keeping (a skill, a test score, an award, a job, a story), add it to memory. Do not repeat facts the profile already has.`;
 
 export const COMPACT_SYSTEM = `Summarise this conversation for your own future reference. Keep decisions, facts about the user, drafts in progress and open questions. Drop small talk. Under 250 words. Plain text.`;

@@ -26,6 +26,7 @@ import type * as lib_owner from "../lib/owner.js";
 import type * as model_apply from "../model/apply.js";
 import type * as model_failures from "../model/failures.js";
 import type * as model_googleForms from "../model/googleForms.js";
+import type * as model_lookup from "../model/lookup.js";
 import type * as model_memory from "../model/memory.js";
 import type * as model_mime from "../model/mime.js";
 import type * as model_placeholders from "../model/placeholders.js";
@@ -94,6 +95,7 @@ declare const fullApi: ApiFromModules<{
   "model/apply": typeof model_apply;
   "model/failures": typeof model_failures;
   "model/googleForms": typeof model_googleForms;
+  "model/lookup": typeof model_lookup;
   "model/memory": typeof model_memory;
   "model/mime": typeof model_mime;
   "model/placeholders": typeof model_placeholders;
