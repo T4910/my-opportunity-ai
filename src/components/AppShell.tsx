@@ -10,7 +10,6 @@ import { cn } from "#/lib/utils";
 const NAV = [
   { to: "/", label: "Inbox" },
   { to: "/opportunities", label: "Opportunities" },
-  { to: "/checklist", label: "Checklist" },
   { to: "/chat", label: "Chat" },
   { to: "/profile", label: "Profile" },
   { to: "/settings/notifications", label: "Settings" },
