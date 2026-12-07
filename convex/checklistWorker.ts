@@ -39,7 +39,7 @@ export const build = internalAction({
     if (trigger !== "cron" || saved.added === 0 || !Number.isFinite(chatId)) return;
     const siteUrl = optionalEnv("SITE_URL")?.replace(/\/+$/, "") ?? "";
     const text = `📋 Your checklist has ${saved.added} new ${saved.added === 1 ? "task" : "tasks"} from the reviewer.${
-      siteUrl ? `\n<a href="${siteUrl}/checklist">[Open the checklist]</a>` : ""
+      siteUrl ? `\n<a href="${siteUrl}/opportunities?view=checklist">[Open the checklist]</a>` : ""
     }`;
     await runApp(
       ctx,

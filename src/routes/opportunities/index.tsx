@@ -5,6 +5,7 @@ import { STATUS_LABELS } from "../../../convex/model/review";
 import { cn } from "#/lib/utils";
 import { Deadline, Empty, Loading, Score, StatusTag } from "#/components/ui-bits";
 import { TrackerTable } from "#/components/TrackerTable";
+import { Checklist } from "#/components/Checklist";
 
 const FILTERS = [
   "all",
@@ -19,9 +20,9 @@ const FILTERS = [
 ] as const;
 type Filter = (typeof FILTERS)[number];
 
-const VIEWS = ["list", "table"] as const;
+const VIEWS = ["list", "table", "checklist"] as const;
 type View = (typeof VIEWS)[number];
-const VIEW_LABELS: Record<View, string> = { list: "List", table: "Tracker" };
+const VIEW_LABELS: Record<View, string> = { list: "List", table: "Tracker", checklist: "Checklist" };
 
 function ViewSwitch({ view, status }: { view: View; status: Filter }) {
   return (
@@ -67,10 +68,12 @@ function Opportunities() {
             ))}
           </div>
         ) : (
-          <p className="meta self-center">saved for later and preparing</p>
+          <p className="meta self-center">
+            {view === "table" ? "saved for later and preparing" : "what to do to raise your chances"}
+          </p>
         )}
       </div>
-      {view === "table" ? <TrackerTable /> : <OpportunityList status={status} />}
+      {view === "table" ? <TrackerTable /> : view === "checklist" ? <Checklist /> : <OpportunityList status={status} />}
     </div>
   );
 }
@@ -119,7 +122,7 @@ export const Route = createFileRoute("/opportunities/")({
   /** `view` is left out of URLs for the default list. */
   validateSearch: (search: Record<string, unknown>): { status: Filter; view?: View } => ({
     status: FILTERS.includes(search.status as Filter) ? (search.status as Filter) : "all",
-    ...(search.view === "table" ? { view: "table" as const } : {}),
+    ...(search.view === "table" || search.view === "checklist" ? { view: search.view } : {}),
   }),
   component: Opportunities,
 });
